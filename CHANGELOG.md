@@ -6,6 +6,14 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-12
 
+- **Fixed:** The time left on a generation now includes downloading the chosen moments and rendering each clip, so it no longer says "less than a minute" while several minutes remain. ([#371](https://github.com/FujiwaraChoki/supoclip/pull/371))
+- **Fixed:** The SupoClip MCP server at `mcp.supoclip.com` now works with clients that use the current MCP connection type, as well as older SSE clients, including ones already set up with the old address. When a connection fails, the error says what is missing, such as an API key or a placeholder that wasn't replaced. ([#368](https://github.com/FujiwaraChoki/supoclip/pull/368))
+- **Improved:** Settings → Agents & API shows ready-to-copy setup for Claude Code, Cursor, Claude Desktop and a local server, with your new key filled in. ([#368](https://github.com/FujiwaraChoki/supoclip/pull/368))
+- **Improved:** When an agent tries to make clips on an account without a paid plan or without minutes left, it gets a plain explanation and a link to choose a plan instead of a raw error. ([#368](https://github.com/FujiwaraChoki/supoclip/pull/368))
+- **Under the hood:** Billing can keep existing subscriptions with their current payment account while preparing a new account, with separate payment recovery and refund handling. ([#367](https://github.com/FujiwaraChoki/supoclip/pull/367))
+
+## 2026-11-12
+
 - **New:** The MISFITZ campaign style creates 15–40 second vertical clips at about one clip per five minutes of source video, with a creator-matched Layout B frame, lime word-by-word captions, a red title accent, source-level audio, and a two-second end card. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Additional instructions are now kept alongside the MISFITZ campaign's required clip rules. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Fixed:** The local Docker frontend now picks up added translations for the MISFITZ settings and transcript download without needing a rebuilt image. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
