@@ -18,12 +18,14 @@ CLIP_DURATIONS = {
     "short": ClipDuration(15, 30, 18, 25),
     "medium": ClipDuration(30, 60, 35, 55),
     "long": ClipDuration(60, 120, 75, 110),
+    # Private campaign preset: bounds are tighter than the general short mode.
+    "campaign": ClipDuration(15, 40, 20, 35),
 }
 
 
 def validate_clip_length(value: Any) -> str:
     if not isinstance(value, str) or value not in CLIP_DURATIONS:
-        raise ValueError("clip_length must be auto, short, medium, or long")
+        raise ValueError("clip_length must be auto, short, medium, long, or campaign")
     return value
 
 

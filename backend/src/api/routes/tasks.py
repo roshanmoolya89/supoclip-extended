@@ -374,6 +374,23 @@ def _merge_task_source_metadata(
     return merged
 
 
+def _misfitz_creator_slug(metadata: Dict[str, Any]) -> str:
+    """Map YouTube channel metadata to the creator overlay bundled with the kit."""
+    channel = " ".join(
+        str(metadata.get(key) or "") for key in ("uploader", "channel", "channelTitle")
+    ).casefold()
+    for slug, aliases in {
+        "antihero": ("antihero studios", "antihero_studios"),
+        "kairos": ("kairos",),
+        "fryes": ("fryes",),
+        "cinderraider": ("cinderraider", "cinder raider"),
+        "marbsmisfitz": ("marbsmisfitz", "marbs misfitz"),
+    }.items():
+        if any(alias in channel for alias in aliases):
+            return slug
+    return "generic"
+
+
 # Matches the admin dashboard's live queue: queued, processing, and the
 # pre-queue pending default. Finished tasks stay visible only to their owner.
 ADMIN_READABLE_TASK_STATUSES = {"queued", "processing", "pending"}
@@ -587,6 +604,50 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
 async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttempt):
     data = await _read_json_object(request)
 
+    campaign_style = data.get("campaign_style")
+    if campaign_style is not None and campaign_style != "misfitz":
+        raise HTTPException(status_code=422, detail="Unknown campaign style.")
+    if campaign_style == "misfitz":
+        user_instructions = data.get("instructions")
+        if not isinstance(user_instructions, str) or not user_instructions.strip():
+            raw_options = data.get("workflow_options")
+            user_instructions = (
+                raw_options.get("instructions")
+                if isinstance(raw_options, dict)
+                else None
+            )
+        campaign_instructions = (
+            "Select the strongest distinct funny, self-contained moments across the video, "
+            "aiming for about one clip per five minutes of source. Each clip must be 15–40 seconds. "
+            "For each clip, open on the funniest line or reaction, remove pauses and dead air, "
+            "preserve the speaker's meaning, and finish the sentence and payoff. "
+            "Skip intros, leaks, future-update guesses, politics, and invented claims. "
+            "Favor a playful, relatable creator moment."
+        )
+        if isinstance(user_instructions, str) and user_instructions.strip():
+            campaign_instructions += (
+                "\n\nAdditional creator instructions: "
+                + user_instructions.strip()
+            )
+        # A fixed, validated campaign preset lets a creator select the style
+        # without requiring prompt text or unlocking custom workflows. Optional
+        # creator instructions remain attached to the fixed campaign rules.
+        data = {
+            **data,
+            "workflow": "highlights",
+            "clip_length": "campaign",
+            "instructions": campaign_instructions,
+            "workflow_options": {},
+            "caption_template": "misfitz_campaign",
+            "output_format": "vertical_fit",
+            "add_subtitles": True,
+            "include_broll": False,
+            "cut_long_pauses": True,
+            "remove_filler_words": False,
+            "filtered_words": [],
+            "pause_threshold_ms": 1200,
+        }
+
     raw_source = data.get("source")
     if isinstance(raw_source, dict):
         attempt.note_url(raw_source.get("url"))
@@ -622,10 +683,14 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
-        workflow_spec = parse_workflow_request(data, clip_length)
+        workflow_spec = parse_workflow_request(
+            data,
+            clip_length,
+            instruction_max_chars=1000 if campaign_style == "misfitz" else 500,
+        )
     except WorkflowRequestError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
-    if not workflow_spec.legacy and not await workflow_allowed_for(
+    if campaign_style != "misfitz" and not workflow_spec.legacy and not await workflow_allowed_for(
         db, user_id, workflow_spec.workflow, platform=client_platform(request)
     ):
         error = workflow_not_available()
@@ -690,12 +755,13 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
             raw_source["url"] = canonical_youtube_url(raw_source["url"]) or raw_source["url"]
         source_title = raw_source.get("title")
         stream_metadata: Dict[str, Any] | None = None
+        youtube_metadata: Dict[str, Any] | None = None
         if source_type == "youtube":
-            metadata = await _preflight_youtube_source(
+            youtube_metadata = await _preflight_youtube_source(
                 raw_source["url"], billing["max_youtube_duration_seconds"]
             )
-            source_title = source_title or metadata.get("title") or "YouTube Video"
-            duration_seconds = float(metadata["duration"])
+            source_title = source_title or youtube_metadata.get("title") or "YouTube Video"
+            duration_seconds = float(youtube_metadata["duration"])
         elif source_type in {"twitch", "kick"}:
             stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, billing["max_youtube_duration_seconds"])
             source_title = source_title or stream_metadata.get("title") or f"{source_type.title()} Video"
@@ -757,6 +823,11 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                             "enqueued_at": datetime.now(timezone.utc).isoformat(),
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
+                            **(
+                                {"campaign_creator": _misfitz_creator_slug(youtube_metadata)}
+                                if campaign_style == "misfitz" and youtube_metadata
+                                else {}
+                            ),
                         },
                         source_url=raw_source["url"],
                         source_type=source_type,
@@ -1251,6 +1322,51 @@ async def download_clip_archive(
             "Content-Disposition": clip_archive.content_disposition(filename),
             "Cache-Control": "private, no-store",
             # Let nginx pass chunks through instead of buffering the archive.
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _prepare_transcript_archive(request: Request, db: AsyncSession, task_id: str):
+    """Authorize and prepare every non-empty clip transcript in archive order."""
+    task_service = TaskService(db)
+    user_id, task = await _authorize_task_reader(request, task_service, db, task_id)
+    clips = await task_service.clip_repo.get_clips_by_task(db, task_id)
+    await db.close()
+    entries = clip_archive.resolve_transcript_entries(clips, task.get("workflow"))
+    if not entries:
+        raise HTTPException(status_code=404, detail="This generation has no transcripts to download.")
+    return task, entries
+
+
+@router.get("/{task_id}/transcripts/zip/preflight")
+async def preflight_transcript_archive(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    task, entries = await _prepare_transcript_archive(request, db, task_id)
+    return {
+        "filename": clip_archive.transcript_archive_filename(task.get("source_title")),
+        "transcript_count": len(entries),
+    }
+
+
+@router.get("/{task_id}/transcripts/zip")
+async def download_transcript_archive(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Stream every available clip transcript as UTF-8 text files in a ZIP."""
+    task, entries = await _prepare_transcript_archive(request, db, task_id)
+    filename = clip_archive.transcript_archive_filename(task.get("source_title"))
+    return StreamingResponse(
+        clip_archive.stream_archive(entries, clip_archive.open_transcript_entry),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": clip_archive.content_disposition(filename),
+            "Cache-Control": "private, no-store",
             "X-Accel-Buffering": "no",
         },
     )

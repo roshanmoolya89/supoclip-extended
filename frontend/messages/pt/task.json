@@ -13,6 +13,7 @@
     "share": "Falha ao criar o link de compartilhamento",
     "disableShare": "Falha ao desativar o link de compartilhamento",
     "downloadAll": "Não foi possível baixar os clipes. Tente novamente.",
+    "downloadTranscripts": "Não foi possível baixar as transcrições. Tente novamente.",
     "createTask": "Não foi possível iniciar a nova geração"
   },
   "alreadyProcessing": "Este vídeo já está sendo processado.",
@@ -69,6 +70,8 @@
   "downloadFormat": "Formato do download",
   "downloadAll": "Baixar todos",
   "downloadAllHint": "Baixe todos os clipes em um ZIP com os arquivos originais",
+  "downloadTranscripts": "Baixar transcrições",
+  "downloadTranscriptsHint": "Baixe todas as transcrições em um ZIP com arquivos de texto",
   "preparingDownload": "Preparando…",
   "original": "Original",
   "settingsTitle": "Configurações da geração",

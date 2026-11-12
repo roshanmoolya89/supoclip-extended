@@ -279,6 +279,7 @@ def create_optimized_clip(
     broll_overlays: Optional[List[Dict[str, Any]]] = None,
     output_offsets: Optional[List[float]] = None,
     point_labels: Optional[List[Dict[str, Any]]] = None,
+    campaign_creator: str = "generic",
 ) -> bool:
     """Create clip with optional subtitles. output_format: 'vertical' (9:16) or 'original' (keep source size).
 
@@ -477,6 +478,16 @@ def create_optimized_clip(
                     font_family or get_template(caption_template)["font_family"]
                 )
 
+            creator_assets = {
+                "antihero": "misfitz-band-antihero.png",
+                "kairos": "misfitz-band-kairos.png",
+                "fryes": "misfitz-band-fryes.png",
+                "cinderraider": "misfitz-band-cinderraider.png",
+                "marbsmisfitz": "misfitz-band-marbsmisfitz.png",
+                "generic": "misfitz-logo.png",
+            }
+            campaign_asset = creator_assets.get(campaign_creator, creator_assets["generic"])
+
             def render(overlays):
                 return render_reframed_clip_ffmpeg(
                     source_clip_path,
@@ -488,6 +499,11 @@ def create_optimized_clip(
                     speaker_words=speaker_words,
                     vertical_plan=vertical_plan,
                     broll_overlays=overlays,
+                    campaign_overlay=(
+                        Path(__file__).parent / "media" / "assets" / campaign_asset
+                        if caption_template == "misfitz_campaign"
+                        else None
+                    ),
                 )[0]
 
             framed_ok = render(broll_overlays)

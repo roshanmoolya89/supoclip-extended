@@ -9,6 +9,10 @@ export function clipArchivePath(taskApiUrl: string, taskId: string): string {
   return `${taskApiUrl}/${encodeURIComponent(taskId)}/clips/zip`;
 }
 
+export function transcriptArchivePath(taskApiUrl: string, taskId: string): string {
+  return `${taskApiUrl}/${encodeURIComponent(taskId)}/transcripts/zip`;
+}
+
 /**
  * Download every clip of a task as one ZIP.
  *
@@ -49,4 +53,37 @@ export async function downloadAllClips({
   }
   trigger(path, filename);
   return { filename, clipCount };
+}
+
+/** Download every available clip transcript in a named ZIP. */
+export async function downloadAllTranscripts({
+  taskApiUrl,
+  taskId,
+  readError,
+  fallbackMessage,
+  request = fetch,
+  trigger = triggerFileDownload,
+}: {
+  taskApiUrl: string;
+  taskId: string;
+  readError: (response: Response) => Promise<string>;
+  fallbackMessage: string;
+  request?: typeof fetch;
+  trigger?: (href: string, filename: string) => void;
+}): Promise<ClipArchivePreflight> {
+  const path = transcriptArchivePath(taskApiUrl, taskId);
+  const response = await request(`${path}/preflight`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await readError(response));
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(fallbackMessage);
+  }
+  const { filename, transcript_count: transcriptCount } = (payload ?? {}) as { filename?: unknown; transcript_count?: unknown };
+  if (typeof filename !== "string" || !filename || typeof transcriptCount !== "number" || transcriptCount < 1) {
+    throw new Error(fallbackMessage);
+  }
+  trigger(path, filename);
+  return { filename, clipCount: transcriptCount };
 }

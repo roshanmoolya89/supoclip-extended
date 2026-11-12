@@ -49,6 +49,14 @@
   "customCaptionColor": "Warna caption kustom",
   "livePreview": "Pratinjau langsung",
   "framing": "Framing",
+  "campaignStyle": {
+    "label": "Gaya kampanye",
+    "name": "Kampanye MISFITZ",
+    "none": "Tidak ada",
+    "description": "Beberapa momen 15–40 detik dalam bingkai kampanye MISFITZ, kira-kira satu klip untuk setiap lima menit video sumber.",
+    "length": "15–40 detik · kira-kira 1 klip per 5 mnt",
+    "framing": "Bingkai MISFITZ"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

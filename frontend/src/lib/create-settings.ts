@@ -8,6 +8,7 @@ export type LengthWorkflow = (typeof LENGTH_WORKFLOWS)[number];
 
 /** What the create screen remembers between videos. Anything about one video (topic, instructions, part count) stays out. */
 export type CreateSettings = {
+  campaignStyle?: "none" | "misfitz";
   workflow?: Workflow;
   captionTemplate?: string;
   addSubtitles?: boolean;
@@ -32,6 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseCreateSettings(value: unknown): CreateSettings {
   if (!isRecord(value)) return {};
   const parsed: CreateSettings = {};
+  if (value.campaignStyle === "none" || value.campaignStyle === "misfitz") parsed.campaignStyle = value.campaignStyle;
   if (isWorkflow(value.workflow)) parsed.workflow = value.workflow;
   if (typeof value.captionTemplate === "string" && value.captionTemplate && value.captionTemplate.length <= 64) parsed.captionTemplate = value.captionTemplate;
   if (typeof value.addSubtitles === "boolean") parsed.addSubtitles = value.addSubtitles;

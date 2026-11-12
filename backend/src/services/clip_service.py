@@ -861,6 +861,7 @@ class ClipEditingMixin:
                     extend_to_sentence=False,
                     layout_report=render_report,
                     broll_overlays=broll_overlays,
+                    campaign_creator=settings.get("campaign_creator", "generic"),
                     **offsets_kwargs,
                     **labels_kwargs,
                 )
@@ -1015,6 +1016,11 @@ class ClipEditingMixin:
             "output_format": output_format,
             "add_subtitles": add_subtitles,
             "clip_length": normalize_clip_length(parsed.get("clip_length")),
+            "campaign_creator": parsed.get("campaign_creator", "generic")
+            if parsed.get("campaign_creator") in {
+                "antihero", "kairos", "fryes", "cinderraider", "marbsmisfitz", "generic"
+            }
+            else "generic",
             **normalize_clip_cleanup_settings(
                 parsed.get("cut_long_pauses"),
                 parsed.get("pause_threshold_ms"),

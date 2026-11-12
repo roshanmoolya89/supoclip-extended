@@ -13,6 +13,7 @@
     "share": "Freigabelink konnte nicht erstellt werden",
     "disableShare": "Freigabelink konnte nicht deaktiviert werden",
     "downloadAll": "Die Clips konnten nicht heruntergeladen werden. Bitte versuche es erneut.",
+    "downloadTranscripts": "Die Transkripte konnten nicht heruntergeladen werden. Bitte versuche es erneut.",
     "createTask": "Die neue Generierung konnte nicht gestartet werden"
   },
   "alreadyProcessing": "Dieses Video wird bereits verarbeitet.",
@@ -69,6 +70,8 @@
   "downloadFormat": "Download-Format",
   "downloadAll": "Alle herunterladen",
   "downloadAllHint": "Alle Clips als ZIP mit den Originaldateien herunterladen",
+  "downloadTranscripts": "Transkripte herunterladen",
+  "downloadTranscriptsHint": "Alle Clip-Transkripte als ZIP mit Textdateien herunterladen",
   "preparingDownload": "Wird vorbereitet…",
   "original": "Original",
   "settingsTitle": "Generierungseinstellungen",

@@ -49,6 +49,14 @@
   "customCaptionColor": "自定义字幕颜色",
   "livePreview": "实时预览",
   "framing": "构图",
+  "campaignStyle": {
+    "label": "宣传活动样式",
+    "name": "MISFITZ 宣传活动",
+    "none": "无",
+    "description": "使用 MISFITZ 活动画框生成多个 15–40 秒精彩片段，约每五分钟源视频生成一个。",
+    "length": "15–40 秒 · 约每 5 分钟 1 个片段",
+    "framing": "MISFITZ 画框"
+  },
   "framingOptions": {
     "vertical": {
       "label": "自动 9:16",

@@ -49,6 +49,14 @@
   "customCaptionColor": "Color de subtítulos personalizado",
   "livePreview": "Vista previa en vivo",
   "framing": "Encuadre",
+  "campaignStyle": {
+    "label": "Estilo de campaña",
+    "name": "Campaña MISFITZ",
+    "none": "Ninguno",
+    "description": "Varios momentos de 15–40 segundos con el marco de campaña MISFITZ, aproximadamente un clip por cada cinco minutos de vídeo.",
+    "length": "15–40 segundos · aprox. 1 clip cada 5 min",
+    "framing": "Marco MISFITZ"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

@@ -1668,6 +1668,7 @@ def render_reframed_clip_ffmpeg(
     vertical_plan: Optional[Tuple[str, str]] = None,
     speaker_plan: Optional[Dict[str, Any]] = None,
     broll_overlays: Optional[List[Dict[str, Any]]] = None,
+    campaign_overlay: Optional[Path] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
@@ -1684,23 +1685,44 @@ def render_reframed_clip_ffmpeg(
         if subtitle_ass_path
         else None
     )
-    audio_args = build_audio_output_args(has_audio)
     overlays = (
         normalize_broll_overlays(broll_overlays, ffprobe_duration(input_path))
         if broll_overlays
         else []
     )
+    campaign_overlay = (
+        Path(campaign_overlay)
+        if campaign_overlay is not None and Path(campaign_overlay).is_file()
+        else None
+    )
+    audio_args = build_audio_output_args(
+        has_audio,
+        loudnorm=campaign_overlay is None,
+    )
+    has_compositing_layers = bool(overlays) or campaign_overlay is not None
 
     def composited(head: str, head_label: str, out_w: int, out_h: int, tail: str = "", **encode) -> bool:
         graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
+        graph_parts = [graph] if graph else []
+        image_args: List[str] = []
+        if campaign_overlay is not None:
+            campaign_input_index = 1 + len(overlays)
+            image_args = ["-loop", "1", "-framerate", str(OUTPUT_FPS), "-i", str(campaign_overlay)]
+            graph_parts.append(
+                f"{label}[{campaign_input_index}:v]"
+                f"overlay=0:0:format=auto:eof_action=pass[branded]"
+            )
+            label = "[branded]"
         post = ",".join(part for part in (subs, tail) if part)
         if post:
-            graph = f"{graph};{label}{post}[v]"
+            graph_parts.append(f"{label}{post}[v]")
             label = "[v]"
+        filter_complex = ";".join(part for part in (head, *graph_parts) if part)
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             *broll_input_args(overlays),
-            "-filter_complex", f"{head};{graph}",
+            *image_args,
+            "-filter_complex", filter_complex,
             "-map", label, "-map", "0:a?",
             *build_final_video_encode_args(**encode),
             *audio_args,
@@ -1718,7 +1740,7 @@ def render_reframed_clip_ffmpeg(
         needs_scale = (capped_width, capped_height) != (display_width, display_height)
         needs_fps = source_fps is not None and source_fps > MAX_OUTPUT_FPS + FPS_EPSILON
         out_w, out_h = round_to_even(capped_width), round_to_even(capped_height)
-        if overlays:
+        if has_compositing_layers:
             # Always scale to the display size: on a non-square-pixel source
             # the coded frame is not the size the overlay is built for.
             ok = composited(
@@ -1784,7 +1806,7 @@ def render_reframed_clip_ffmpeg(
             f"scale=1080:960:flags=lanczos,{UPSCALE_SHARPEN_FILTER},setsar=1[rv];"
             f"[lv][rv]vstack,setsar=1"
         )
-        if overlays:
+        if has_compositing_layers:
             return composited(f"{stacked}[base]", "[base]", 1080, 1920), 1080, 1920
         video_filter = f"{stacked}{vstack_tail}[v]"
         command = [
@@ -1803,7 +1825,7 @@ def render_reframed_clip_ffmpeg(
             f"crop={plan['crop_w']}:{plan['crop_h']}:x='{plan['x_expression']}':y=0,"
             f"{VERTICAL_SCALE_CHAIN}"
         )
-        if overlays:
+        if has_compositing_layers:
             return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920
         if subs:
             video_filter = f"{video_filter},{subs}"
@@ -1827,7 +1849,7 @@ def render_reframed_clip_ffmpeg(
         video_filter, mode, _caption_y = build_vertical_filter_plan(
             input_path, width, height, speaker_turns, speaker_words
         )
-    if overlays:
+    if has_compositing_layers:
         if mode == "complex":
             return composited(video_filter, "[vout]", 1080, 1920), 1080, 1920
         return composited(f"[0:v]{video_filter}[base]", "[base]", 1080, 1920), 1080, 1920

@@ -160,6 +160,8 @@ export default function HomeApp() {
   const fontUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [captionTemplate, setCaptionTemplate] = useState("default");
+  const [campaignStyle, setCampaignStyle] = useState<NonNullable<CreateSettings["campaignStyle"]>>("none");
+  const isMisfitzCampaign = campaignStyle === "misfitz";
   const [availableTemplates, setAvailableTemplates] = useState<CaptionTemplate[]>([]);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
   const [clipLength, setClipLength] = useState<ClipLength>("auto");
@@ -204,7 +206,7 @@ export default function HomeApp() {
   // When the link box was last held back for the user to look (a suggestion or a request without a link).
   const heldAt = useRef(0);
   const durationFile = useRef<File | null>(null);
-  const activeWorkflow: Workflow = workflowsEnabled && offeredWorkflows.has(workflow) ? workflow : "highlights";
+  const activeWorkflow: Workflow = isMisfitzCampaign ? "highlights" : workflowsEnabled && offeredWorkflows.has(workflow) ? workflow : "highlights";
   // A saved series is plain highlights until the server says otherwise, and
   // submitting that early would charge for the wrong thing.
   const awaitingWorkflows = workflowsInfo === null && workflow !== "highlights";
@@ -284,6 +286,7 @@ export default function HomeApp() {
     };
     unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
     unlessChanged(setCaptionTemplate, "default", saved.captionTemplate);
+    unlessChanged<NonNullable<CreateSettings["campaignStyle"]>>(setCampaignStyle, "none", saved.campaignStyle);
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
@@ -302,6 +305,7 @@ export default function HomeApp() {
     setFontSize(null);
     setFontColor(null);
     setCaptionTemplate("default");
+    setCampaignStyle("none");
     setAddSubtitles(true);
     setOutputFormat("vertical");
     setIncludeBroll(false);
@@ -623,20 +627,21 @@ export default function HomeApp() {
     ? ["auto", ...[...PART_COUNT_OPTIONS.filter((value): value is Exclude<typeof value, "auto"> => value !== "auto"), partCount].sort((a, b) => a - b)]
     : [...PART_COUNT_OPTIONS];
   const partLabel = partCount === "auto" ? t("parts.auto") : String(partCount);
-  const captionSummary = addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
+  const captionSummary = isMisfitzCampaign ? t("campaignStyle.name") : addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const settingsSummary = [
-    lengthText(selectedLength),
+    isMisfitzCampaign ? t("campaignStyle.length") : lengthText(selectedLength),
     ...(activeWorkflow === "series" ? [t("parts.picker", { value: partLabel })] : []),
     addSubtitles ? `${t("captions")}: ${captionSummary}` : captionSummary,
-    t(`framingOptions.${outputFormat}.label`),
+    isMisfitzCampaign ? t("campaignStyle.framing") : t(`framingOptions.${outputFormat}.label`),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
   const changedCount = advancedCount + (includeBroll ? 1 : 0);
-  const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
+  const settingsChanged = campaignStyle !== "none" || changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
   const settingsToSave = JSON.stringify({
     createSettings: {
+      campaignStyle,
       workflow,
       captionTemplate,
       addSubtitles,
@@ -755,18 +760,19 @@ export default function HomeApp() {
 
       const request: Record<string, unknown> = {
         source: { url: videoUrl, title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null },
-        font_options: fontOptions,
-        caption_template: captionTemplate,
+        font_options: isMisfitzCampaign ? {} : fontOptions,
+        caption_template: isMisfitzCampaign ? "misfitz_campaign" : captionTemplate,
         processing_mode: "fast",
-        output_format: outputFormat,
-        clip_length: selectedLength,
-        add_subtitles: addSubtitles,
+        output_format: isMisfitzCampaign ? "vertical_fit" : outputFormat,
+        clip_length: isMisfitzCampaign ? "campaign" : selectedLength,
+        add_subtitles: isMisfitzCampaign || addSubtitles,
         include_broll: brollAvailable && includeBroll,
         cut_long_pauses: cutLongPauses,
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
       };
+      if (isMisfitzCampaign) request.campaign_style = "misfitz";
       // Plain highlights without instructions sends exactly the request it always has.
       const options: WorkflowOptions = {};
       if (activeWorkflow !== "highlights") {
@@ -868,7 +874,7 @@ export default function HomeApp() {
 
           <VideoDownloadStatus />
 
-          {workflowsEnabled && (
+                  {workflowsEnabled && !isMisfitzCampaign && (
             <section className="mt-8 animate-rise" aria-labelledby="what-to-make">
               <p id="what-to-make" className="mb-2 text-sm font-medium">{t("whatToMake")}</p>
               <WorkflowPicker value={activeWorkflow} onChange={chooseWorkflow} disabled={controlsDisabled} available={offeredWorkflows} labelId="what-to-make" />
@@ -1092,7 +1098,21 @@ export default function HomeApp() {
                 label={t("composerSettings.chip")}
                 footer={<button type="button" disabled={controlsDisabled} onClick={resetCreateSettings} className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">{t("composerSettings.reset")}</button>}
                 sections={[
-                  { id: "length", label: lengthText("picker"), icon: <Timer />, value: lengthText(selectedLength), content: (
+                  { id: "campaign-style", label: t("campaignStyle.label"), icon: <Sparkles />, value: isMisfitzCampaign ? t("campaignStyle.name") : t("campaignStyle.none"), content: (
+                    <div className="space-y-2">
+                      <p className="px-1 text-xs text-muted-foreground">{t("campaignStyle.description")}</p>
+                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("campaignStyle.label")}>
+                        {(["none", "misfitz"] as const).map((style) => (
+                          <button key={style} type="button" role="radio" aria-checked={campaignStyle === style}
+                            onClick={() => { setCampaignStyle(style); if (style === "misfitz") { setWorkflow("highlights"); setShowTopicIssue(false); } }} disabled={controlsDisabled}
+                            className={cn("rounded-lg border px-3 py-2 text-left text-sm", campaignStyle === style ? "border-foreground bg-muted" : "hover:bg-muted")}>
+                            {t(style === "misfitz" ? "campaignStyle.name" : "campaignStyle.none")}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) },
+                  { id: "length", label: lengthText("picker"), icon: <Timer />, value: isMisfitzCampaign ? t("campaignStyle.length") : lengthText(selectedLength), content: (
                     <>
                   <p className="mb-2 text-sm font-medium">{lengthText("title")}</p>
                   <div role="radiogroup" aria-label={lengthText("title")} className="grid gap-1">

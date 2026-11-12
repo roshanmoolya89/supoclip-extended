@@ -364,7 +364,7 @@ def build_point_label_ass(
     primary = hex_to_ass_color(template.get("font_color"), "#FFFFFF")
     base_px = min(64, max(34, int(round(caption_font_px * 0.8))))
     usable_width = video_width - 2 * max(48, int(video_width * HOOK_TITLE_SIDE_MARGIN_FRAC))
-    margin_v = max(48, int(video_height * HOOK_TITLE_TOP_MARGIN_FRAC))
+    margin_v = int(template.get("hook_title_margin_v") or max(48, int(video_height * HOOK_TITLE_TOP_MARGIN_FRAC)))
     backing_px = max(6, base_px // 4)
 
     style_line = (
@@ -422,7 +422,10 @@ def build_hook_title_ass(
 
     primary = hex_to_ass_color(template.get("font_color"), "#FFFFFF")
     highlight = hex_to_ass_color(
-        template.get("emphasis_color") or template.get("highlight_color"), "#FFE000"
+        template.get("campaign_title_color")
+        or template.get("emphasis_color")
+        or template.get("highlight_color"),
+        "#FFE000",
     )
     outline = hex_to_ass_color(template.get("stroke_color") or "#000000", "#000000")
     back_color = hex_to_ass_color(template.get("background_color"), "#00000080")
@@ -459,7 +462,10 @@ def build_hook_title_ass(
     elif outline_px == 0:
         outline_px = max(2, hook_px // 16)  # always keep contrast on video
     shadow_px = max(2, hook_px // 20) if template.get("shadow") else 0
-    margin_v = max(48, int(video_height * HOOK_TITLE_TOP_MARGIN_FRAC))
+    margin_v = int(
+        template.get("hook_title_margin_v")
+        or max(48, int(video_height * HOOK_TITLE_TOP_MARGIN_FRAC))
+    )
 
     style_line = (
         f"Style: Hook,{font_name},{hook_px},{primary},&H000000FF,{outline},{back_color},"
@@ -467,19 +473,31 @@ def build_hook_title_ass(
     )
 
     # Accent power words / numbers in the template highlight colour.
+    campaign_accent = None
+    if template.get("campaign_title_accent"):
+        title_words = [word for line in lines for word in line.split()]
+        campaign_accent = max(title_words, key=lambda word: len(normalize_token(word)), default="")
     rendered_lines: List[str] = []
     for line in lines:
         spans: List[str] = []
         for word in line.split():
             token = normalize_token(word)
-            accented = bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
+            accented = (
+                word == campaign_accent
+                if campaign_accent is not None
+                else bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
+            )
             color = highlight if accented else primary
             spans.append(f"{{\\c{color}}}{escape_ass_text(word)}")
         rendered_lines.append(" ".join(spans))
     text = "\\N".join(rendered_lines)
 
     start = 0.12
-    end = min(HOOK_TITLE_SECONDS, max(HOOK_TITLE_MIN_SECONDS, output_duration - 0.25))
+    end = (
+        max(0.0, output_duration - 2.0)
+        if template.get("misfitz_campaign")
+        else min(HOOK_TITLE_SECONDS, max(HOOK_TITLE_MIN_SECONDS, output_duration - 0.25))
+    )
     if output_duration <= HOOK_TITLE_MIN_SECONDS:
         start, end = 0.0, max(0.5, output_duration)
     if editor_style is not None and "start" in editor_style:
@@ -685,6 +703,7 @@ def build_assemblyai_ass_subtitles(
 
     hook_style_block = ""
     hook_events: List[str] = []
+    campaign_events: List[str] = []
     if keep_ranges and output_offsets:
         last_start, last_end = normalize_source_ranges(keep_ranges)[-1]
         output_duration = max(0.0, float(output_offsets[-1]) + last_end - last_start)
@@ -721,6 +740,20 @@ def build_assemblyai_ass_subtitles(
         )
         hook_style_block += f"{point_style_line}\n"
         hook_events = hook_events + point_events
+
+    if template.get("misfitz_campaign"):
+        brand = hex_to_ass_color(template.get("campaign_brand_color"), "#8BF520")
+        end_size = max(96, round(video_width * 0.16))
+        hook_style_block += (
+            f"Style: CampaignEnd,{font_name},{end_size},{brand},&H000000FF,&H00000000,&H80000000,"
+            f"1,0,0,0,100,100,2,0,1,4,2,5,40,40,40,1\n"
+        )
+        end_start = max(0.0, output_duration - 2.0)
+        campaign_events.extend([
+            f"Dialogue: 5,{ass_timestamp(end_start)},{ass_timestamp(output_duration)},Default,,0,0,0,,"
+            f"{{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c&H000000&}}m 0 0 l{video_width} 0 l{video_width} {video_height} l0 {video_height}",
+            f"Dialogue: 6,{ass_timestamp(end_start)},{ass_timestamp(output_duration)},CampaignEnd,,0,0,0,,{{\\fad(100,100)}}MISFITZ",
+        ])
 
     # Contextual emoji + emphasis annotations over the whole clip word list.
     emoji_by_idx, emphasis_idx = annotate_caption_words(
@@ -911,7 +944,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Default,,0,0,0,,{prefix}{effect}{chunk_text}"
             )
 
-    all_events = hook_events + events
+    all_events = hook_events + events + campaign_events
     output_ass_path.write_text(header + "\n".join(all_events) + "\n", encoding="utf-8")
     logger.info(
         "Wrote ASS subtitles: %s (%d events%s)",

@@ -508,6 +508,8 @@ class TaskService(ClipEditingMixin):
             # What to make is read from the task, so queued jobs and resumes
             # honour it with the ARQ job arguments unchanged.
             task_row = await self.task_repo.get_task_by_id(self.db, task_id) or {}
+            task_source_metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+            campaign_creator = task_source_metadata.get("campaign_creator", "generic")
             spec = workflow_spec_from_task(task_row, clip_length)
             prior_outputs = bool(await self.clip_repo.get_clips_by_task(self.db, task_id))
             # New tasks already have an atomic acceptance charge. Recover queued
@@ -798,6 +800,7 @@ class TaskService(ClipEditingMixin):
                         max_clip_seconds=max_clip_seconds,
                         include_broll=include_broll,
                         broll_session=broll_session,
+                        campaign_creator=campaign_creator,
                     )
 
                 clip_info = await render_clip()

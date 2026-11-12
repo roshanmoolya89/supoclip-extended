@@ -105,7 +105,11 @@ def _invalid_part_count() -> WorkflowRequestError:
     return WorkflowRequestError("INVALID_PART_COUNT", "Choose Auto or 2 to 10 parts.")
 
 
-def parse_workflow_request(data: dict, clip_length: str) -> WorkflowSpec:
+def parse_workflow_request(
+    data: dict,
+    clip_length: str,
+    instruction_max_chars: int = INSTRUCTIONS_MAX_CHARS,
+) -> WorkflowSpec:
     """Read ``workflow``, ``workflow_options`` and ``instructions`` from a create body.
 
     Raises WorkflowRequestError (422). Options that do not apply to the chosen
@@ -142,9 +146,10 @@ def parse_workflow_request(data: dict, clip_length: str) -> WorkflowSpec:
     instructions = normalize_text(data.get("instructions"), keep_newlines=True)
     if not instructions:
         instructions = normalize_text(raw_options.get("instructions"), keep_newlines=True)
-    if len(instructions) > INSTRUCTIONS_MAX_CHARS:
+    if len(instructions) > instruction_max_chars:
         raise WorkflowRequestError(
-            "INSTRUCTIONS_TOO_LONG", "Keep instructions under 500 characters."
+            "INSTRUCTIONS_TOO_LONG",
+            f"Keep instructions under {instruction_max_chars} characters.",
         )
 
     return WorkflowSpec(

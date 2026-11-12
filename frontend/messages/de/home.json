@@ -49,6 +49,14 @@
   "customCaptionColor": "Eigene Untertitelfarbe",
   "livePreview": "Live-Vorschau",
   "framing": "Bildausschnitt",
+  "campaignStyle": {
+    "label": "Kampagnenstil",
+    "name": "MISFITZ-Kampagne",
+    "none": "Keiner",
+    "description": "Mehrere 15–40-sekündige Highlights im MISFITZ-Kampagnenrahmen, etwa ein Clip pro fünf Minuten Quellvideo.",
+    "length": "15–40 Sekunden · etwa 1 Clip pro 5 Min.",
+    "framing": "MISFITZ-Rahmen"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

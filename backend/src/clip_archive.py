@@ -146,6 +146,29 @@ def archive_filename(title: str | None) -> str:
     return f"{slugify(title) or 'supoclip'}-clips.zip"
 
 
+def transcript_archive_filename(title: str | None) -> str:
+    return f"{slugify(title) or 'supoclip'}-transcripts.zip"
+
+
+def resolve_transcript_entries(
+    clips: list[dict[str, Any]], workflow: str | None = None
+) -> list[ArchiveEntry]:
+    """Build text archive entries using the same ordered clip naming as video ZIPs."""
+    ordered = order_for_archive(clips, workflow)
+    named = series_entry_names(ordered) if workflow == "series" else archive_entry_names(ordered)
+    entries = []
+    for clip, video_name in zip(ordered, named):
+        transcript = clip.get("text")
+        if not isinstance(transcript, str) or not transcript.strip():
+            continue
+        entries.append(ArchiveEntry(video_name[:-4] + ".txt", transcript, len(transcript.encode("utf-8"))))
+    return entries
+
+
+def open_transcript_entry(entry: ArchiveEntry):
+    return io.BytesIO(entry.reference.encode("utf-8"))
+
+
 def content_disposition(filename: str) -> str:
     """Attachment header with an ASCII fallback and an RFC 5987 UTF-8 name."""
     ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode()

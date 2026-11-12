@@ -9,7 +9,7 @@ import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
 import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
-import { downloadAllClips } from "@/lib/clip-archive";
+import { downloadAllClips, downloadAllTranscripts } from "@/lib/clip-archive";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
@@ -246,6 +246,7 @@ export default function TaskPage() {
   const sortChosen = useRef(false);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [isDownloadingTranscripts, setIsDownloadingTranscripts] = useState(false);
 
   const taskApiUrl = "/api/tasks";
 
@@ -673,6 +674,23 @@ export default function TaskPage() {
     }
   };
 
+  const handleDownloadAllTranscripts = async () => {
+    if (!task?.id || isDownloadingTranscripts) return;
+    setIsDownloadingTranscripts(true);
+    try {
+      await downloadAllTranscripts({
+        taskApiUrl,
+        taskId: task.id,
+        readError: (response) => buildSupportError(response, t("errors.downloadTranscripts")),
+        fallbackMessage: t("errors.downloadTranscripts"),
+      });
+    } catch (downloadError) {
+      toast.error(downloadError instanceof Error ? downloadError.message : t("errors.downloadTranscripts"));
+    } finally {
+      setIsDownloadingTranscripts(false);
+    }
+  };
+
   const handleResume = () => {
     if (!task) return;
     void runAction("retry", async () => {
@@ -1088,6 +1106,7 @@ export default function TaskPage() {
                 </div>
               ) : <span />}
               <div className="flex items-center gap-2">
+                <DownloadAllButton label={t("downloadTranscripts")} hint={t("downloadTranscriptsHint")} busy={isDownloadingTranscripts} onClick={() => void handleDownloadAllTranscripts()} />
                 <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
                 {formatSelect}
               </div>

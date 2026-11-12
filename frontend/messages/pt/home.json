@@ -49,6 +49,14 @@
   "customCaptionColor": "Cor de legenda personalizada",
   "livePreview": "Prévia ao vivo",
   "framing": "Enquadramento",
+  "campaignStyle": {
+    "label": "Estilo da campanha",
+    "name": "Campanha MISFITZ",
+    "none": "Nenhum",
+    "description": "Vários momentos de 15–40 segundos no layout da campanha MISFITZ, cerca de um clipe a cada cinco minutos de vídeo.",
+    "length": "15–40 segundos · cerca de 1 clipe a cada 5 min",
+    "framing": "Moldura MISFITZ"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

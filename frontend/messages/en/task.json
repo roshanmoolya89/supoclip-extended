@@ -13,6 +13,7 @@
     "share": "Failed to create share link",
     "disableShare": "Failed to disable share link",
     "downloadAll": "Could not download the clips. Please try again.",
+    "downloadTranscripts": "Could not download the transcripts. Please try again.",
     "createTask": "Couldn't start the new generation"
   },
   "alreadyProcessing": "This video is already being processed.",
@@ -69,6 +70,8 @@
   "downloadFormat": "Download format",
   "downloadAll": "Download all",
   "downloadAllHint": "Download every clip as a ZIP of the original files",
+  "downloadTranscripts": "Download transcripts",
+  "downloadTranscriptsHint": "Download every clip transcript as a ZIP of text files",
   "preparingDownload": "Preparing…",
   "original": "Original",
   "settingsTitle": "Generation settings",

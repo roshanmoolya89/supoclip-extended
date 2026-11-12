@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional, Callable, Awaitable
 import logging
 import json
+import math
 import subprocess
 import uuid
 
@@ -983,6 +984,7 @@ class VideoService:
         max_clip_seconds: float = 60.0,
         include_broll: bool = False,
         broll_session: Optional[BRollSession] = None,
+        campaign_creator: str = "generic",
     ) -> Optional[Dict[str, Any]]:
         """Render a single clip in the thread pool and return clip_info dict, or None on failure.
 
@@ -1043,6 +1045,7 @@ class VideoService:
                 extend_to_sentence=False,
                 layout_report=render_report,
                 broll_overlays=broll_overlays,
+                campaign_creator=campaign_creator,
                 **({"output_offsets": output_offsets} if output_offsets is not None else {}),
                 **({"point_labels": point_labels} if point_labels else {}),
             )
@@ -1562,6 +1565,23 @@ class VideoService:
             if workflow == "highlights":
                 instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
+                if workflow_spec is not None and workflow_spec.clip_length == "campaign":
+                    # Older queued tasks persisted the original one-clip rule.
+                    # Upgrade that fixed sentence on retry while preserving any
+                    # creator instructions appended after it.
+                    instructions = instructions.replace(
+                        "Select exactly one funny, self-contained moment, 15–40 seconds. ",
+                        "Select the strongest distinct funny, self-contained moments across the video, "
+                        "aiming for about one clip per five minutes of source. Each clip must be 15–40 seconds. ",
+                        1,
+                    )
+                    requested_clips = max(
+                        1,
+                        min(
+                            max(1, int(runtime_config.max_clips)),
+                            math.ceil(max(0.0, float(file_duration or 0.0)) / 300.0),
+                        ),
+                    )
                 relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
                     video_path=video_path,
                     transcript=transcript,

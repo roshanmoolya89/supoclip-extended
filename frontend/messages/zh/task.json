@@ -13,6 +13,7 @@
     "share": "无法创建分享链接",
     "disableShare": "无法停用分享链接",
     "downloadAll": "无法下载片段，请重试。",
+    "downloadTranscripts": "无法下载转录文本，请重试。",
     "createTask": "无法开始新的生成"
   },
   "alreadyProcessing": "这个视频正在处理。",
@@ -69,6 +70,8 @@
   "downloadFormat": "下载格式",
   "downloadAll": "全部下载",
   "downloadAllHint": "将所有片段的原始文件打包为 ZIP 下载",
+  "downloadTranscripts": "下载转录文本",
+  "downloadTranscriptsHint": "将所有片段的转录文本打包为 ZIP 下载",
   "preparingDownload": "正在准备…",
   "original": "原始",
   "settingsTitle": "生成设置",
