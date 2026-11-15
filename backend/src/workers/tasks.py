@@ -8,6 +8,7 @@ import json
 from arq import Retry
 from arq.worker import func
 from ..repositories.task_run_guard import TaskRunBusy
+from ..youtube_proxy_trial import run_trial_job
 
 from ..observability import configure_logging, set_trace_id, set_user_id
 
@@ -65,6 +66,7 @@ async def process_video_task(
         admit_video_job,
         hold_for_upload,
         release_video_slot,
+        wake_next_video_jobs,
     )
 
     job_args = (
@@ -89,7 +91,7 @@ async def process_video_task(
     async with AsyncSessionLocal() as db:
         await load_runtime_settings_cache(db)
         decision = await admit_video_job(
-            ctx, db, task_id=task_id, user_id=user_id, job_args=job_args
+            ctx, db, task_id=task_id, user_id=user_id, job_args=job_args, url=url
         )
         if decision != "run":
             logger.info("Video task %s admission=%s", task_id, decision)
@@ -134,7 +136,8 @@ async def process_video_task(
                 await progress.clip_ready(clip_index, total_clips, clip_data)
 
             # Process the video
-            result = await task_service.process_task(
+            result = await run_trial_job(
+                task_service.process_task, ctx["redis"], task_id, source_type,
                 task_id=task_id,
                 url=url,
                 source_type=source_type,
@@ -184,6 +187,12 @@ async def process_video_task(
         finally:
             # The slot is held only while this process is actually rendering.
             await release_video_slot(ctx["redis"], user_id, task_id)
+            # Hand it to the account's next task now instead of after its deferral.
+            try:
+                async with AsyncSessionLocal() as wake_db:
+                    await wake_next_video_jobs(wake_db, ctx["redis"], user_id)
+            except Exception:
+                logger.exception("Could not wake the next video task after task %s", task_id)
 
 
 async def _request_creator_mentions(db, task_id: str) -> None:
