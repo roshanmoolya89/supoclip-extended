@@ -235,6 +235,18 @@ class Task(Base):
         JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
     )
     workflow_plan: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # Campaign whose caption/hashtag/mention rules shape this task's post content.
+    campaign_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True
+    )
+    # Creators featured in the video and the handles found in its transcript.
+    creator_mentions: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
+    # NULL until requested, then pending, completed, failed or skipped.
+    creator_mentions_status: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -355,6 +367,93 @@ class GeneratedClip(Base):
 
     # Relationships
     task: Mapped["Task"] = relationship("Task", back_populates="generated_clips")
+
+
+class Campaign(Base):
+    """Reusable caption/hashtag/mention rule set a task can follow."""
+
+    __tablename__ = "campaigns"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=generate_uuid_string
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sql_text("'false'")
+    )
+    # caption_structure, title_rules, credits_line, mention_policy, tone,
+    # hashtag_rules ({required, optional, max_count}).
+    rules: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
+    # Per-platform overrides keyed by provider (youtube, instagram, ...).
+    platform_overrides: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
+    # Platforms this campaign targets; empty means every connected platform.
+    platforms: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(String(20)), nullable=False, server_default=sql_text("'{}'")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ClipSocialContent(Base):
+    """Generated per-platform post content for one clip (one row per provider)."""
+
+    __tablename__ = "clip_social_content"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=generate_uuid_string
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    task_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True
+    )
+    clip_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True
+    )
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    hashtags: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(String(100)), nullable=False, server_default=sql_text("'{}'")
+    )
+    # Resolved mentions, e.g. {"creator": {"youtube": "roshan@89", "instagram": "roshan_89"}}.
+    mentions: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
+    # Placeholder tokens the generator could not resolve ({{mention.instagram}}).
+    unresolved: Mapped[list] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    warnings: Mapped[list] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    # Set when the campaign rules changed after this content was generated.
+    stale: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sql_text("'false'")
+    )
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class ProcessingCache(Base):

@@ -1,0 +1,60 @@
+{
+  "page": {
+    "title": "Kampagnen",
+    "description": "Wiederverwendbare Regeln für Untertitel, Hashtags und Erwähnungen, die den pro Clip und Plattform erzeugten Beitragsinhalt prägen.",
+    "listHeading": "Deine Kampagnen"
+  },
+  "list": {
+    "create": "Neue Kampagne",
+    "empty": "Noch keine Kampagnen",
+    "emptyHint": "Erstelle eine Kampagne, um festzulegen, wie Untertitel, Hashtags und Credits für deine Clips geschrieben werden.",
+    "loadFailed": "Kampagnen konnten nicht geladen werden.",
+    "defaultBadge": "Standard",
+    "setDefault": "Als Standard",
+    "edit": "Bearbeiten",
+    "delete": "Löschen"
+  },
+  "deleteConfirm": "Kampagne „{name}“ löschen? Aufgaben, die sie verwenden, funktionieren weiterhin, und die erzeugten Inhalte bleiben erhalten.",
+  "form": {
+    "createTitle": "Neue Kampagne",
+    "editTitle": "Kampagne bearbeiten",
+    "description": "Regeln sind nur die Vorlage — Untertitel werden pro Clip und Plattform aus dem Transkript generiert.",
+    "nameLabel": "Name",
+    "namePlaceholder": "z. B. Summer Drop 2026",
+    "nameRequired": "Ein Kampagnenname ist erforderlich.",
+    "descriptionLabel": "Beschreibung (optional)",
+    "applyDefault": "Für alle neuen Aufgaben verwenden",
+    "applyDefaultHint": "Diese Kampagne wird beim Erstellen einer Aufgabe automatisch angewendet, sofern du keine andere auswählst.",
+    "platformsLabel": "Plattformen",
+    "platformsHint": "Leer lassen, um jede verbundene Plattform anzusprechen.",
+    "rulesTitle": "Inhaltsregeln",
+    "captionStructureLabel": "Untertitel-Struktur",
+    "captionStructurePlaceholder": "z. B. Hook-Zeile, ein Mehrwert-Punkt, Handlungsaufruf, Credits-Zeile",
+    "titleLabel": "Titel-Regeln",
+    "titlePlaceholder": "z. B. Unter 60 Zeichen, Groß-/Kleinschreibung, Neugier wecken",
+    "creditsLabel": "Credits-Zeile",
+    "creditsPlaceholder": "z. B. Clip von @{creator} — mit Credits teilen",
+    "mentionLabel": "Erwähnungs-Richtlinie",
+    "mentionPlaceholder": "z. B. Featured Creator immer mit seinem Plattform-Handle creditten",
+    "mentionHint": "Erwähnungen werden pro Plattform aus dem Videotranskript aufgelöst. Was nicht aufgelöst werden kann, wird zum Platzhalter ({'{mention.platform}'}), den du vor dem Veröffentlichen ausfüllst.",
+    "toneLabel": "Tonalität",
+    "tonePlaceholder": "z. B. locker, energiegeladen",
+    "hashtagsLabel": "Pflicht-Hashtags",
+    "hashtagsPlaceholder": "#tag1 #tag2",
+    "maxHashtagsLabel": "Max. Hashtags",
+    "overridesTitle": "Plattform-spezifische Overrides",
+    "overridesHint": "Optionale Regeln, die die allgemeinen für eine bestimmte Plattform ersetzen.",
+    "overrideCaptionLabel": "Untertitel-Regeln für diese Plattform",
+    "overrideHashtagsLabel": "Hashtags für diese Plattform",
+    "cancel": "Abbrechen",
+    "save": "Kampagne speichern",
+    "saving": "Speichern…"
+  },
+  "toasts": {
+    "created": "Kampagne erstellt",
+    "saved": "Kampagne gespeichert",
+    "deleted": "Kampagne gelöscht",
+    "setDefault": "Standard-Kampagne aktualisiert",
+    "failed": "Etwas ist schiefgelaufen"
+  }
+}

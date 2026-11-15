@@ -129,5 +129,22 @@
   "privacyLoadFailed": "No se pudieron cargar las opciones. Actualiza e inténtalo de nuevo.",
   "tiktokPublicUnavailable": "La visibilidad pública no está disponible para esta cuenta de TikTok. Revisa su privacidad en TikTok y actualiza las opciones.",
   "tiktokPrivateAccountRequired": "TikTok aún no ha aprobado la app de SupoClip, así que solo acepta publicaciones privadas de cuentas privadas. Antes de publicar, activa en TikTok Ajustes y privacidad → Privacidad → Cuenta privada.",
-  "tiktokPaused": "La publicación en TikTok está en pausa mientras solucionamos un problema con TikTok. Tus otras plataformas funcionan con normalidad."
+  "tiktokPaused": "La publicación en TikTok está en pausa mientras solucionamos un problema con TikTok. Tus otras plataformas funcionan con normalidad.",
+  "regenerate": "Regenerar",
+  "staleBadge": "Desactualizado",
+  "unresolvedMention": "Mención faltante",
+  "unresolvedMentionWarning": "Resuelve los marcadores de mención faltantes antes de publicar: {placeholder}",
+  "matrixReviewTitle": "Revisar y publicar clips",
+  "matrixReviewDescription": "Personaliza el texto de publicación, hashtags y programación para cada clip seleccionado en tus plataformas conectadas.",
+  "publishAll": "Publicar todo",
+  "scheduleAll": "Programar todo",
+  "staggerPosts": "Escalonar publicaciones cada 5 min",
+  "batchPublishSuccess": "{count} publicación(es) programada(s) con éxito",
+  "batchPublishPartial": "{accepted} publicación(es) aceptada(s), {failed} fallida(s). Revisa el estado de las publicaciones.",
+  "charLimitExceeded": "El título supera el límite de {limit} caracteres de {platform}",
+  "selectAll": "Seleccionar todo",
+  "deselectAll": "Deseleccionar todo",
+  "selectedClips": "{count} clip(s) seleccionado(s)",
+  "publishAllButton": "Publicar {count} seleccionado(s)",
+  "noAccountsSelected": "No hay cuentas seleccionadas. Elige al menos una cuenta conectada arriba."
 }

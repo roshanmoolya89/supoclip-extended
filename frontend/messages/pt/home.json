@@ -57,6 +57,13 @@
     "length": "15–40 segundos · cerca de 1 clipe a cada 5 min",
     "framing": "Moldura MISFITZ"
   },
+  "campaignRules": {
+    "label": "Campanha de legendas",
+    "none": "Sem campanha",
+    "description": "Regras reutilizáveis de legenda, hashtag e menção de Configurações → Campanhas, aplicadas ao conteúdo deste vídeo.",
+    "default": "padrão",
+    "manage": "Gerenciar campanhas"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

@@ -57,6 +57,13 @@
     "length": "15–40 segundos · aprox. 1 clip cada 5 min",
     "framing": "Marco MISFITZ"
   },
+  "campaignRules": {
+    "label": "Campaña de textos",
+    "none": "Sin campaña",
+    "description": "Reglas reutilizables de descripciones, hashtags y menciones de Ajustes → Campañas, aplicadas al contenido de este vídeo.",
+    "default": "predeterminada",
+    "manage": "Administrar campañas"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

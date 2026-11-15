@@ -7,7 +7,8 @@
     "agents": "Agentes e API",
     "settings": "Configurações",
     "admin": "Administração",
-    "newGeneration": "Nova geração"
+    "newGeneration": "Nova geração",
+    "campaigns": "Campanhas"
   },
   "search": {
     "generations": "Buscar gerações",

@@ -45,7 +45,8 @@ _ACCOUNT_PUBLIC_COLUMNS = """
 
 _POST_COLUMNS = """
     p.id, p.user_id, p.task_id, p.clip_id, p.social_account_id, p.provider,
-    p.status, p.scheduled_for, p.title, p.caption, p.hashtags, p.privacy_level,
+    p.campaign_id, p.status, p.scheduled_for, p.title, p.caption, p.hashtags,
+    p.privacy_level,
     p.media_token, p.media_token_expires_at, p.source_file_path,
     p.pending_handle, p.external_post_id, p.external_url, p.error_message, p.attempts,
     p.claimed_at,
@@ -63,6 +64,7 @@ _POST_UPDATABLE_COLUMNS = {
     "caption",
     "hashtags",
     "privacy_level",
+    "campaign_id",
     "media_token",
     "media_token_expires_at",
     "source_file_path",
@@ -446,20 +448,23 @@ class SocialRepository:
         media_token: Optional[str],
         source_file_path: Optional[str],
         clip_snapshot: Dict[str, Any],
+        campaign_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         post_id = str(uuid4())
         await db.execute(
             text(
                 """
                 INSERT INTO social_posts (
-                    id, user_id, task_id, clip_id, social_account_id, provider, status,
+                    id, user_id, task_id, clip_id, social_account_id, provider,
+                    campaign_id, status,
                     scheduled_for, title, caption, hashtags, privacy_level, media_token,
                     source_file_path, hook_type, hook_title, virality_score, hook_score,
                     engagement_score, value_score, shareability_score, clip_duration,
                     created_at, updated_at
                 )
                 VALUES (
-                    :id, :user_id, :task_id, :clip_id, :social_account_id, :provider, :status,
+                    :id, :user_id, :task_id, :clip_id, :social_account_id, :provider,
+                    :campaign_id, :status,
                     :scheduled_for, :title, :caption, :hashtags, :privacy_level, :media_token,
                     :source_file_path, :hook_type, :hook_title, :virality_score, :hook_score,
                     :engagement_score, :value_score, :shareability_score, :clip_duration,
@@ -474,6 +479,7 @@ class SocialRepository:
                 "clip_id": clip_id,
                 "social_account_id": social_account_id,
                 "provider": provider,
+                "campaign_id": campaign_id or clip_snapshot.get("campaign_id"),
                 "status": status,
                 "scheduled_for": scheduled_for,
                 "title": title,

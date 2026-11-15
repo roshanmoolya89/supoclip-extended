@@ -129,5 +129,22 @@
   "privacyLoadFailed": "Veröffentlichungsoptionen konnten nicht geladen werden. Bitte aktualisieren.",
   "tiktokPublicUnavailable": "Öffentlich ist für dieses TikTok-Konto nicht verfügbar. Prüfe die Datenschutzeinstellungen in TikTok und aktualisiere die Optionen.",
   "tiktokPrivateAccountRequired": "TikTok hat die App von SupoClip noch nicht freigegeben und akzeptiert daher nur private Beiträge von privaten Konten. Aktiviere vor dem Veröffentlichen in TikTok Einstellungen und Datenschutz → Datenschutz → Privates Konto.",
-  "tiktokPaused": "Das Veröffentlichen auf TikTok ist pausiert, während wir ein Problem mit TikTok beheben. Deine anderen Plattformen funktionieren wie gewohnt."
+  "tiktokPaused": "Das Veröffentlichen auf TikTok ist pausiert, während wir ein Problem mit TikTok beheben. Deine anderen Plattformen funktionieren wie gewohnt.",
+  "regenerate": "Neu generieren",
+  "staleBadge": "Veraltet",
+  "unresolvedMention": "Fehlende Erwähnung",
+  "unresolvedMentionWarning": "Bitte vor der Veröffentlichung fehlende Platzhalter auflösen: {placeholder}",
+  "matrixReviewTitle": "Clips überprüfen & veröffentlichen",
+  "matrixReviewDescription": "Passe Beitragsinhalt, Hashtags und Zeitplan für jeden ausgewählten Clip über verbundene Plattformen an.",
+  "publishAll": "Alle veröffentlichen",
+  "scheduleAll": "Alle planen",
+  "staggerPosts": "Beiträge um 5 Min. staffeln",
+  "batchPublishSuccess": "{count} Beitrag/Beiträge erfolgreich geplant",
+  "batchPublishPartial": "{accepted} Beitrag/Beiträge akzeptiert, {failed} fehlgeschlagen. Bitte Beitragsstatus prüfen.",
+  "charLimitExceeded": "Titel überschreitet das {platform}-Limit von {limit} Zeichen",
+  "selectAll": "Alle auswählen",
+  "deselectAll": "Auswahl aufheben",
+  "selectedClips": "{count} Clip(s) ausgewählt",
+  "publishAllButton": "{count} ausgewählte veröffentlichen",
+  "noAccountsSelected": "Keine Konten ausgewählt. Wähle oben mindestens ein verbundenes Konto aus."
 }

@@ -32,6 +32,7 @@
     "fallback": "Tidak ada"
   },
   "back": "Pustaka",
+  "selectClip": "Pilih {title}",
   "titleLabel": "Judul generasi",
   "saveTitle": "Simpan judul",
   "cancelTitle": "Batalkan edit judul",
@@ -82,6 +83,10 @@
   "captionTemplate": "Template caption",
   "selectStyle": "Pilih gaya",
   "defaultTemplate": "Bawaan",
+  "campaign": "Kampanye",
+  "campaignNone": "Tanpa kampanye",
+  "campaignDefault": "bawaan",
+  "campaignHint": "Aturan caption, hashtag, dan mention yang diterapkan saat membuat konten untuk klip task ini.",
   "brollTitle": "B-roll",
   "brollBody": "Tambahkan stok video saat pembicara menyebut sesuatu yang bisa ditampilkan. Saat diterapkan, B-roll yang ada tetap dan klip tanpa B-roll diisi; jika dimatikan, B-roll dihapus.",
   "cleanupTitle": "Pembersihan clip",

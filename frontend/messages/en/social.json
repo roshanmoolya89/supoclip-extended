@@ -129,5 +129,22 @@
   "privacyLoadFailed": "Couldn’t load publishing options. Refresh and try again.",
   "tiktokPublicUnavailable": "Public isn’t available for this TikTok account. Check its privacy settings in TikTok, then refresh these options.",
   "tiktokPrivateAccountRequired": "TikTok hasn’t approved SupoClip’s app yet, so it only accepts private posts from accounts set to Private. In TikTok, turn on Settings and privacy → Privacy → Private account before publishing.",
-  "tiktokPaused": "TikTok publishing is paused while we fix an issue with TikTok. Your other platforms work as usual."
+  "tiktokPaused": "TikTok publishing is paused while we fix an issue with TikTok. Your other platforms work as usual.",
+  "regenerate": "Regenerate",
+  "staleBadge": "Stale",
+  "unresolvedMention": "Missing mention",
+  "unresolvedMentionWarning": "Resolve missing mention placeholder before publishing: {placeholder}",
+  "matrixReviewTitle": "Review & Publish Clips",
+  "matrixReviewDescription": "Customize post copy, hashtags, and schedule for each selected clip across your connected platforms.",
+  "publishAll": "Publish all",
+  "scheduleAll": "Schedule all",
+  "staggerPosts": "Stagger posts by 5 min",
+  "batchPublishSuccess": "Scheduled {count} post(s) successfully",
+  "batchPublishPartial": "{accepted} post(s) accepted, {failed} failed. Check the clip post status.",
+  "charLimitExceeded": "Title exceeds {platform} limit of {limit} characters",
+  "selectAll": "Select all",
+  "deselectAll": "Deselect all",
+  "selectedClips": "{count} clip(s) selected",
+  "publishAllButton": "Publish {count} selected",
+  "noAccountsSelected": "No accounts selected. Choose at least one connected account above."
 }

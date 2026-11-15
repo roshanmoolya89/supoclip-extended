@@ -38,6 +38,7 @@ class TaskRepository:
         charge_minutes: bool = False,
         workflow: str = "highlights",
         workflow_options: Optional[Dict[str, Any]] = None,
+        campaign_id: Optional[str] = None,
     ) -> str:
         """Create a new task and return its ID."""
         source_duration_seconds = charged_duration(source_duration_seconds)
@@ -54,6 +55,7 @@ class TaskRepository:
             "include_broll": include_broll,
             "processing_mode": processing_mode,
             "source_duration_seconds": source_duration_seconds,
+            "campaign_id": campaign_id,
         }
         try:
             if workflow == "highlights" and not workflow_options:
@@ -64,12 +66,12 @@ class TaskRepository:
                         INSERT INTO tasks (
                             id, user_id, source_id, status, font_family, font_size, font_color,
                             caption_template, include_broll, processing_mode,
-                            source_duration_seconds, created_at, updated_at
+                            source_duration_seconds, campaign_id, created_at, updated_at
                         )
                         VALUES (
                             :task_id, :user_id, :source_id, :status, :font_family, :font_size, :font_color,
                             :caption_template, :include_broll, :processing_mode,
-                            :source_duration_seconds, NOW(), NOW()
+                            :source_duration_seconds, :campaign_id, NOW(), NOW()
                         )
                         RETURNING id
                     """),
@@ -82,12 +84,12 @@ class TaskRepository:
                         INSERT INTO tasks (
                             id, user_id, source_id, status, font_family, font_size, font_color,
                             caption_template, include_broll, processing_mode,
-                            source_duration_seconds, workflow, workflow_options, created_at, updated_at
+                            source_duration_seconds, campaign_id, workflow, workflow_options, created_at, updated_at
                         )
                         VALUES (
                             :task_id, :user_id, :source_id, :status, :font_family, :font_size, :font_color,
                             :caption_template, :include_broll, :processing_mode,
-                            :source_duration_seconds, :workflow, CAST(:workflow_options AS JSONB), NOW(), NOW()
+                            :source_duration_seconds, :campaign_id, :workflow, CAST(:workflow_options AS JSONB), NOW(), NOW()
                         )
                         RETURNING id
                     """),
@@ -233,6 +235,58 @@ class TaskRepository:
         return None
 
     @staticmethod
+    async def set_task_campaign(
+        db: AsyncSession, task_id: str, campaign_id: Optional[str]
+    ) -> None:
+        """Attach or detach (``None``) the campaign whose rules shape post content."""
+        await db.execute(
+            text(
+                """
+                UPDATE tasks
+                SET campaign_id = :campaign_id, updated_at = NOW()
+                WHERE id = :task_id
+                """
+            ),
+            {"task_id": task_id, "campaign_id": campaign_id},
+        )
+        await db.commit()
+
+    @staticmethod
+    async def set_creator_mentions_status(
+        db: AsyncSession, task_id: str, status: str
+    ) -> None:
+        await db.execute(
+            text(
+                """
+                UPDATE tasks
+                SET creator_mentions_status = :status, updated_at = NOW()
+                WHERE id = :task_id
+                """
+            ),
+            {"task_id": task_id, "status": status},
+        )
+        await db.commit()
+
+    @staticmethod
+    async def save_creator_mentions(
+        db: AsyncSession, task_id: str, mentions: Dict[str, Any], status: str
+    ) -> None:
+        """Store the creator mention profile extracted from the transcript."""
+        await db.execute(
+            text(
+                """
+                UPDATE tasks
+                SET creator_mentions = CAST(:mentions AS JSONB),
+                    creator_mentions_status = :status,
+                    updated_at = NOW()
+                WHERE id = :task_id
+                """
+            ),
+            {"task_id": task_id, "mentions": json.dumps(mentions), "status": status},
+        )
+        await db.commit()
+
+    @staticmethod
     async def get_task_by_id(
         db: AsyncSession, task_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -295,6 +349,9 @@ class TaskRepository:
             "workflow": getattr(row, "workflow", None) or "highlights",
             "workflow_options": getattr(row, "workflow_options", None) or {},
             "workflow_plan": getattr(row, "workflow_plan", None),
+            "campaign_id": getattr(row, "campaign_id", None),
+            "creator_mentions": getattr(row, "creator_mentions", None) or {},
+            "creator_mentions_status": getattr(row, "creator_mentions_status", None),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
         }
@@ -572,6 +629,7 @@ class TaskRepository:
                     "workflow": getattr(row, "workflow", None) or "highlights",
                     "workflow_title": plan.get("title"),
                     "part_count": (len(parts) if isinstance(parts, list) else 0) or None,
+                    "campaign_id": getattr(row, "campaign_id", None),
                     "created_at": row.created_at,
                     "updated_at": row.updated_at,
                 }

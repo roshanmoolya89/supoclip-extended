@@ -154,6 +154,7 @@ async def process_video_task(
             )
 
             logger.info(f"Task {task_id} completed successfully")
+            await _request_creator_mentions(db, task_id)
             return result
 
         except TaskRunBusy:
@@ -183,6 +184,24 @@ async def process_video_task(
         finally:
             # The slot is held only while this process is actually rendering.
             await release_video_slot(ctx["redis"], user_id, task_id)
+
+
+async def _request_creator_mentions(db, task_id: str) -> None:
+    """After the clips render, find the creators to tag and generate post copy. Never fails the task."""
+    from ..services.creator_mention_service import request_creator_mentions
+    from ..services.social_content.generation import request_social_content_generation
+
+    try:
+        queued = await request_creator_mentions(db, task_id)
+        if not queued:
+            # Mentions may already be completed; still request content generation
+            await request_social_content_generation(db, task_id)
+    except Exception:
+        logger.exception("Could not queue creator mention extraction or content generation for task %s", task_id)
+        try:
+            await db.rollback()
+        except Exception:
+            pass
 
 
 async def _social_service(db):

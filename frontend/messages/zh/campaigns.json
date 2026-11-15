@@ -1,0 +1,60 @@
+{
+  "page": {
+    "title": "营销活动",
+    "description": "可复用的文案、标签和提及规则，决定为每个片段和平台生成的内容。",
+    "listHeading": "你的营销活动"
+  },
+  "list": {
+    "create": "新建营销活动",
+    "empty": "还没有营销活动",
+    "emptyHint": "创建一个营销活动，定义片段的文案、标签和创作者署名的写法。",
+    "loadFailed": "无法加载营销活动。",
+    "defaultBadge": "默认",
+    "setDefault": "设为默认",
+    "edit": "编辑",
+    "delete": "删除"
+  },
+  "deleteConfirm": "删除营销活动“{name}”？使用它的任务仍可正常运行，已生成的内容会保留。",
+  "form": {
+    "createTitle": "新建营销活动",
+    "editTitle": "编辑营销活动",
+    "description": "规则只是模板——文案会根据片段转写内容，按片段和平台分别生成。",
+    "nameLabel": "名称",
+    "namePlaceholder": "例如：2026 夏季新品",
+    "nameRequired": "需要填写营销活动名称。",
+    "descriptionLabel": "描述（可选）",
+    "applyDefault": "用于所有新任务",
+    "applyDefaultHint": "创建任务时会自动应用此营销活动，除非你另行选择。",
+    "platformsLabel": "平台",
+    "platformsHint": "留空则覆盖所有已连接的平台。",
+    "rulesTitle": "内容规则",
+    "captionStructureLabel": "文案结构",
+    "captionStructurePlaceholder": "例如：钩子句、一个价值点、行动号召、署名行",
+    "titleLabel": "标题规则",
+    "titlePlaceholder": "例如：60 字以内，句子大小写，好奇心钩子",
+    "creditsLabel": "署名行",
+    "creditsPlaceholder": "例如：片段来自 @{creator} — 转载请注明出处",
+    "mentionLabel": "提及规则",
+    "mentionPlaceholder": "例如：始终用创作者在对应平台的账号提及并署名",
+    "mentionHint": "提及会根据视频转写内容按平台解析。无法解析的部分会变成占位符（{'{mention.platform}'}），发布前由你填写。",
+    "toneLabel": "语气",
+    "tonePlaceholder": "例如：轻松、有活力",
+    "hashtagsLabel": "必填标签",
+    "hashtagsPlaceholder": "#标签1 #标签2",
+    "maxHashtagsLabel": "标签数量上限",
+    "overridesTitle": "按平台覆盖",
+    "overridesHint": "可选规则，在特定平台上替换通用规则。",
+    "overrideCaptionLabel": "此平台的文案规则",
+    "overrideHashtagsLabel": "此平台的标签",
+    "cancel": "取消",
+    "save": "保存营销活动",
+    "saving": "保存中…"
+  },
+  "toasts": {
+    "created": "营销活动已创建",
+    "saved": "营销活动已保存",
+    "deleted": "营销活动已删除",
+    "setDefault": "默认营销活动已更新",
+    "failed": "出了点问题"
+  }
+}

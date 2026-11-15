@@ -32,6 +32,7 @@
     "fallback": "None"
   },
   "back": "Library",
+  "selectClip": "Select {title}",
   "titleLabel": "Generation title",
   "saveTitle": "Save title",
   "cancelTitle": "Cancel title edit",
@@ -82,6 +83,10 @@
   "captionTemplate": "Caption Template",
   "selectStyle": "Select style",
   "defaultTemplate": "Default",
+  "campaign": "Campaign",
+  "campaignNone": "No campaign",
+  "campaignDefault": "default",
+  "campaignHint": "Caption, hashtag and mention rules applied when generating post content for this task's clips.",
   "brollTitle": "B-roll",
   "brollBody": "Add stock footage where the speaker names something you can show. Applying keeps existing B-roll and fills clips that have none; turning it off removes it.",
   "cleanupTitle": "Clip cleanup",

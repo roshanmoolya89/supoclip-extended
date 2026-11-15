@@ -57,6 +57,13 @@
     "length": "15–40 detik · kira-kira 1 klip per 5 mnt",
     "framing": "Bingkai MISFITZ"
   },
+  "campaignRules": {
+    "label": "Kampanye caption",
+    "none": "Tanpa kampanye",
+    "description": "Aturan caption, hashtag, dan mention dari Pengaturan → Kampanye yang diterapkan pada konten video ini.",
+    "default": "bawaan",
+    "manage": "Kelola kampanye"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

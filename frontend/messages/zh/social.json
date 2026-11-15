@@ -129,5 +129,22 @@
   "privacyLoadFailed": "无法加载发布选项，请刷新后重试。",
   "tiktokPublicUnavailable": "此 TikTok 账号不支持公开发布。请在 TikTok 中检查隐私设置，然后刷新这些选项。",
   "tiktokPrivateAccountRequired": "TikTok 尚未批准 SupoClip 的应用，因此只接受来自私密账号的仅自己可见发布。发布前，请在 TikTok 中开启「设置和隐私 → 隐私 → 私密账号」。",
-  "tiktokPaused": "我们正在修复 TikTok 的一个问题，TikTok 发布暂时暂停。其他平台照常可用。"
+  "tiktokPaused": "我们正在修复 TikTok 的一个问题，TikTok 发布暂时暂停。其他平台照常可用。",
+  "regenerate": "重新生成",
+  "staleBadge": "已过期",
+  "unresolvedMention": "缺少提及",
+  "unresolvedMentionWarning": "在发布之前请解析缺失的提及占位符：{placeholder}",
+  "matrixReviewTitle": "审核并发布切片",
+  "matrixReviewDescription": "为所选切片在各个关联平台上自定义文案、话题标签和发布时间表。",
+  "publishAll": "全部发布",
+  "scheduleAll": "全部定时",
+  "staggerPosts": "错峰 5 分钟发布",
+  "batchPublishSuccess": "已成功定时 {count} 条帖子",
+  "batchPublishPartial": "{accepted} 条帖子已接受，{failed} 条失败。请查看切片帖子状态。",
+  "charLimitExceeded": "标题超出 {platform} 的 {limit} 个字符限制",
+  "selectAll": "全选",
+  "deselectAll": "取消全选",
+  "selectedClips": "已选择 {count} 个切片",
+  "publishAllButton": "发布所选 {count} 个切片",
+  "noAccountsSelected": "未选择任何账号。请在上方至少选择一个关联账号。"
 }

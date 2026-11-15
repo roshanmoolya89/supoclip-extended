@@ -1,0 +1,60 @@
+{
+  "page": {
+    "title": "Campañas",
+    "description": "Reglas reutilizables de descripciones, hashtags y menciones que moldean el contenido generado para cada clip y plataforma.",
+    "listHeading": "Tus campañas"
+  },
+  "list": {
+    "create": "Nueva campaña",
+    "empty": "Aún no hay campañas",
+    "emptyHint": "Crea una campaña para definir cómo se escriben las descripciones, los hashtags y los créditos de tus clips.",
+    "loadFailed": "No se pudieron cargar las campañas.",
+    "defaultBadge": "Predeterminada",
+    "setDefault": "Hacer predeterminada",
+    "edit": "Editar",
+    "delete": "Eliminar"
+  },
+  "deleteConfirm": "¿Eliminar la campaña \"{name}\"? Las tareas que la usan siguen funcionando y su contenido generado se mantiene.",
+  "form": {
+    "createTitle": "Nueva campaña",
+    "editTitle": "Editar campaña",
+    "description": "Las reglas son solo la plantilla: las descripciones se generan por clip y plataforma usando la transcripción del clip.",
+    "nameLabel": "Nombre",
+    "namePlaceholder": "p. ej. Lanzamiento de verano 2026",
+    "nameRequired": "Se requiere un nombre de campaña.",
+    "descriptionLabel": "Descripción (opcional)",
+    "applyDefault": "Usar en todas las tareas nuevas",
+    "applyDefaultHint": "Esta campaña se aplica automáticamente al crear una tarea, salvo que elijas otra.",
+    "platformsLabel": "Plataformas",
+    "platformsHint": "Déjalo vacío para orientar cada plataforma conectada.",
+    "rulesTitle": "Reglas de contenido",
+    "captionStructureLabel": "Estructura de la descripción",
+    "captionStructurePlaceholder": "p. ej. Frase gancho, un punto de valor, llamada a la acción, línea de créditos",
+    "titleLabel": "Reglas del título",
+    "titlePlaceholder": "p. ej. Menos de 60 caracteres, tipo oración, gancho de curiosidad",
+    "creditsLabel": "Línea de créditos",
+    "creditsPlaceholder": "p. ej. Clip de @{creator} — comparte con créditos",
+    "mentionLabel": "Política de menciones",
+    "mentionPlaceholder": "p. ej. Acredita siempre al creador destacado con su usuario de la plataforma",
+    "mentionHint": "Las menciones se resuelven desde la transcripción por plataforma. Lo que no se pueda resolver queda como marcador ({'{mention.platform}'}) que completas antes de publicar.",
+    "toneLabel": "Tono",
+    "tonePlaceholder": "p. ej. Casual, enérgico",
+    "hashtagsLabel": "Hashtags obligatorios",
+    "hashtagsPlaceholder": "#tag1 #tag2",
+    "maxHashtagsLabel": "Máx. de hashtags",
+    "overridesTitle": "Overrides por plataforma",
+    "overridesHint": "Reglas opcionales que sustituyen a las generales en una plataforma concreta.",
+    "overrideCaptionLabel": "Reglas de descripción para esta plataforma",
+    "overrideHashtagsLabel": "Hashtags para esta plataforma",
+    "cancel": "Cancelar",
+    "save": "Guardar campaña",
+    "saving": "Guardando…"
+  },
+  "toasts": {
+    "created": "Campaña creada",
+    "saved": "Campaña guardada",
+    "deleted": "Campaña eliminada",
+    "setDefault": "Campaña predeterminada actualizada",
+    "failed": "Algo salió mal"
+  }
+}

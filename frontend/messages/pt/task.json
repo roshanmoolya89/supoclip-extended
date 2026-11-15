@@ -32,6 +32,7 @@
     "fallback": "Nenhum"
   },
   "back": "Biblioteca",
+  "selectClip": "Selecionar {title}",
   "titleLabel": "Título da geração",
   "saveTitle": "Salvar título",
   "cancelTitle": "Cancelar edição do título",
@@ -82,6 +83,10 @@
   "captionTemplate": "Modelo de legendas",
   "selectStyle": "Escolher estilo",
   "defaultTemplate": "Padrão",
+  "campaign": "Campanha",
+  "campaignNone": "Sem campanha",
+  "campaignDefault": "padrão",
+  "campaignHint": "Regras de legenda, hashtag e menção aplicadas ao gerar o conteúdo dos clipes desta tarefa.",
   "brollTitle": "B-roll",
   "brollBody": "Adiciona imagens de banco quando quem fala cita algo que dá para mostrar. Ao aplicar, o B-roll existente é mantido e clipes sem ele recebem; desligado, ele é removido.",
   "cleanupTitle": "Limpeza do clipe",

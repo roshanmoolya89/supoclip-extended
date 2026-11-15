@@ -235,6 +235,38 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
     return {"post": post}
 
 
+@router.post("/posts/batch")
+async def create_posts_batch(request: Request, db: AsyncSession = Depends(get_db)):
+    """Publish (or schedule) multiple clips in a batch. Never all-or-nothing."""
+    user_id = await _allowed_user_id(request, db)
+    try:
+        raw_body = await request.json()
+    except Exception:
+        raw_body = {}
+
+    if isinstance(raw_body, list):
+        items = raw_body
+        stagger_seconds = 0
+        task_id = None
+    elif isinstance(raw_body, dict):
+        items = raw_body.get("posts") or raw_body.get("items") or []
+        stagger_seconds = int(raw_body.get("stagger_seconds") or 0)
+        task_id = raw_body.get("task_id")
+    else:
+        raise HTTPException(status_code=422, detail="Request body must be an object or a list")
+
+    if not items:
+        return {"accepted": [], "failed": [], "total": 0}
+
+    service = _service(request, db)
+    return await service.create_posts_batch(
+        user_id,
+        items,
+        stagger_seconds=stagger_seconds,
+        task_id=task_id,
+    )
+
+
 @router.get("/performance")
 async def get_performance(request: Request, db: AsyncSession = Depends(get_db)):
     """Aggregate audience performance, grouped the same way the AI uses it."""

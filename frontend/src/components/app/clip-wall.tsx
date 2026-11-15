@@ -11,6 +11,7 @@ import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getClipUrl } from "@/lib/clip-actions";
@@ -90,7 +91,7 @@ function sourceMoments(clip: WallClip): SourceRange[] | null {
   return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
 }
 
-export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen, onDownload, onDelete }: {
+export function ClipTile({ clip, taskId, busy, best, editable, partTotal, selected, onSelect, onOpen, onDownload, onDelete }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
@@ -98,6 +99,8 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
   editable: boolean;
   /** Parts in the series, for the "Part n of N" badge. */
   partTotal?: number;
+  selected?: boolean;
+  onSelect?: (selected: boolean) => void;
   onOpen: () => void;
   onDownload: () => void;
   onDelete?: () => void;
@@ -106,12 +109,31 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
   const title = clipTitle(clip, t);
   const why = clip.workflow_meta?.why;
   return (
-    <article className="group @container animate-rise">
+    <article className="group relative @container animate-rise">
+      {onSelect && (
+        <div
+          className={cn(
+            "absolute left-2.5 top-2.5 z-20 transition-opacity",
+            selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+          )}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Checkbox
+            checked={selected}
+            onCheckedChange={(checked) => onSelect(checked === true)}
+            className="size-5 rounded-md border-white/80 bg-black/60 shadow data-[state=checked]:bg-brand data-[state=checked]:text-brand-foreground data-[state=checked]:border-brand"
+            aria-label={t("selectClip", { title })}
+          />
+        </div>
+      )}
       <button
         type="button"
         onClick={onOpen}
         aria-label={t("preview", { title })}
-        className="block w-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className={cn(
+          "block w-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-transform",
+          selected && "ring-2 ring-brand ring-offset-2"
+        )}
       >
         <ClipCover
           src={getClipUrl(clip.video_url, clip.filename)}
@@ -119,11 +141,17 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
           {isPart(clip) ? (
-            <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
+            <span className={cn(
+              "absolute top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur",
+              onSelect ? "left-9" : "left-2"
+            )}>
               {partTotal ? t("partOf", { n: clip.part_number, total: partTotal }) : t("partLabel", { n: clip.part_number })}
             </span>
           ) : best && (
-            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
+            <span className={cn(
+              "absolute top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow",
+              onSelect ? "left-9" : "left-2"
+            )}>
               <Flame className="size-3" />{t("topPick")}
             </span>
           )}

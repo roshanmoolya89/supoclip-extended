@@ -32,6 +32,7 @@
     "fallback": "无"
   },
   "back": "资料库",
+  "selectClip": "选择 {title}",
   "titleLabel": "生成标题",
   "saveTitle": "保存标题",
   "cancelTitle": "取消编辑标题",
@@ -82,6 +83,10 @@
   "captionTemplate": "字幕模板",
   "selectStyle": "选择样式",
   "defaultTemplate": "默认",
+  "campaign": "营销活动",
+  "campaignNone": "不使用营销活动",
+  "campaignDefault": "默认",
+  "campaignHint": "为此任务的片段生成发布内容时应用的文案、标签和提及规则。",
   "brollTitle": "B-roll 素材",
   "brollBody": "在说话者提到可展示的事物时添加素材视频。应用后保留已有 B-roll，并为没有的剪辑补充；关闭则移除。",
   "cleanupTitle": "片段清理",

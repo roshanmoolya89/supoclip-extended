@@ -419,9 +419,7 @@ class SocialService:
     # ------------------------------------------------------------------
     async def generate_caption(
         self, user_id: str, *, task_id: str, clip_id: str, provider: str
-    ) -> Dict[str, str]:
-        from .social_caption_service import generate_social_caption
-
+    ) -> Dict[str, Any]:
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         if not task or task.get("user_id") != user_id:
             raise SocialNotFound("Task not found")
@@ -432,9 +430,28 @@ class SocialService:
             raise SocialValidationError("Unsupported social platform")
         if not (clip.get("text") or "").strip():
             raise SocialValidationError("This clip has no transcript to draft a caption from.")
+
+        if task.get("campaign_id"):
+            from .social_content.generation import SocialContentGenerationService
+            try:
+                content = await SocialContentGenerationService(self.db).generate_for_clip(
+                    user_id, task_id=task_id, clip_id=clip_id, provider=provider
+                )
+                return {
+                    "caption": content.get("caption") or "",
+                    "title": content.get("title"),
+                    "hashtags": content.get("hashtags") or [],
+                }
+            except Exception as exc:
+                logger.warning("Campaign-aware caption generation failed (%s)", type(exc).__name__)
+                raise SocialProviderUnavailable(
+                    "Couldn't generate a caption. Try again or write your own."
+                ) from exc
+
         if not self.config.anthropic_api_key:
             raise SocialProviderUnavailable("Caption generation requires ANTHROPIC_API_KEY on the server.")
         try:
+            from .social_caption_service import generate_social_caption
             caption = await generate_social_caption(self.config.anthropic_api_key, clip, provider)
         except Exception as exc:
             logger.warning("Social caption generation failed (%s)", type(exc).__name__)
@@ -501,11 +518,42 @@ class SocialService:
                     "Refresh its publishing options or check its privacy settings in TikTok."
                 )
 
-        clean_title = (title or clip.get("hook_title") or f"Clip {clip.get('clip_order', '')}").strip()
-        clean_title = clean_title[:MAX_TITLE_LENGTH]
-        clean_caption = (caption if caption is not None else (clip.get("text") or "")).strip()
-        clean_caption = clean_caption[:MAX_CAPTION_LENGTH]
-        clean_hashtags = normalize_hashtags(hashtags)
+        # Default copy and hashtags from clip_social_content if not supplied
+        social_content = None
+        if caption is None or hashtags is None or title is None:
+            try:
+                from ..repositories.campaign_repository import CampaignRepository
+
+                social_content = await CampaignRepository.get_clip_content(
+                    self.db, user_id, clip_id=clip_id, provider=provider.name
+                )
+            except Exception:
+                pass
+
+        if title is not None:
+            raw_title = title
+        elif social_content and social_content.get("title"):
+            raw_title = social_content["title"]
+        else:
+            raw_title = clip.get("hook_title") or f"Clip {clip.get('clip_order', '')}"
+        clean_title = (raw_title or "").strip()[:MAX_TITLE_LENGTH]
+
+        if caption is not None:
+            raw_caption = caption
+        elif social_content and social_content.get("caption"):
+            raw_caption = social_content["caption"]
+        else:
+            raw_caption = clip.get("text") or ""
+        clean_caption = (raw_caption or "").strip()[:MAX_CAPTION_LENGTH]
+
+        if hashtags is not None:
+            clean_hashtags = normalize_hashtags(hashtags)
+        elif social_content and social_content.get("hashtags"):
+            clean_hashtags = normalize_hashtags(social_content["hashtags"])
+        else:
+            clean_hashtags = []
+
+        campaign_id = (social_content.get("campaign_id") if social_content else None) or task.get("campaign_id")
 
         when = _parse_schedule(scheduled_for)
         now = datetime.now(timezone.utc)
@@ -532,6 +580,7 @@ class SocialService:
             media_token=secrets.token_urlsafe(32),
             source_file_path=clip_file,
             clip_snapshot=clip,
+            campaign_id=campaign_id,
         )
         if status == "queued":
             await self._enqueue_or_fail(post["id"], int(post.get("attempts") or 0))
@@ -540,6 +589,127 @@ class SocialService:
             "Created social post %s (%s, %s) for clip %s", post["id"], provider.name, status, clip_id
         )
         return post
+
+    async def create_posts_batch(
+        self,
+        user_id: str,
+        items: List[Dict[str, Any]],
+        *,
+        stagger_seconds: int = 0,
+        task_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Publish (or schedule) a batch of clips across accounts.
+
+        Never all-or-nothing: each item succeeds or fails independently.
+        Staggers scheduled posts if stagger_seconds is provided.
+        Warns or rejects items with unresolved {{mention.*}} placeholders.
+        """
+        from ..services.social_content.platforms import find_placeholders
+
+        accepted: List[Dict[str, Any]] = []
+        failed: List[Dict[str, Any]] = []
+        scheduled_count = 0
+
+        for item in items:
+            item_clip_id = str(item.get("clip_id") or "")
+            item_account_id = str(item.get("social_account_id") or "")
+            if not item_clip_id or not item_account_id:
+                failed.append({
+                    "clip_id": item_clip_id or None,
+                    "social_account_id": item_account_id or None,
+                    "error": "clip_id and social_account_id are required",
+                    "code": "missing_required_fields",
+                })
+                continue
+
+            try:
+                cur_task_id = item.get("task_id") or task_id
+                if not cur_task_id:
+                    clip = await self.clip_repo.get_clip_by_id(self.db, item_clip_id)
+                    if not clip:
+                        raise SocialNotFound("Clip not found")
+                    cur_task_id = clip.get("task_id")
+                if not cur_task_id:
+                    raise SocialValidationError("Task ID could not be determined for clip")
+
+                raw_scheduled_for = item.get("scheduled_for")
+                if raw_scheduled_for and stagger_seconds > 0 and scheduled_count > 0:
+                    base_dt = _parse_schedule(raw_scheduled_for)
+                    if base_dt:
+                        staggered_dt = base_dt + timedelta(seconds=stagger_seconds * scheduled_count)
+                        item_scheduled_for = staggered_dt.isoformat()
+                    else:
+                        item_scheduled_for = raw_scheduled_for
+                else:
+                    item_scheduled_for = raw_scheduled_for
+
+                # Check for unresolved placeholders before creating
+                title_text = item.get("title") or ""
+                caption_text = item.get("caption") or ""
+                if not item.get("allow_placeholders"):
+                    test_text = f"{title_text} {caption_text}"
+                    if not test_text.strip():
+                        try:
+                            from ..repositories.campaign_repository import CampaignRepository
+
+                            account = await self.repo.get_user_account(self.db, user_id, item_account_id)
+                            if account:
+                                sc = await CampaignRepository.get_clip_content(
+                                    self.db, user_id, clip_id=item_clip_id, provider=account["provider"]
+                                )
+                                if sc:
+                                    test_text = f"{sc.get('title') or ''} {sc.get('caption') or ''}"
+                        except Exception:
+                            pass
+                    placeholders = find_placeholders(test_text)
+                    if placeholders:
+                        raise SocialValidationError(
+                            f"Post contains unresolved creator mention placeholders: {', '.join(placeholders)}"
+                        )
+
+                post = await self.create_post(
+                    user_id,
+                    task_id=str(cur_task_id),
+                    clip_id=item_clip_id,
+                    social_account_id=item_account_id,
+                    title=item.get("title"),
+                    caption=item.get("caption"),
+                    hashtags=item.get("hashtags"),
+                    privacy_level=item.get("privacy_level"),
+                    scheduled_for=item_scheduled_for,
+                )
+                if post.get("status") == "scheduled":
+                    scheduled_count += 1
+                accepted.append({
+                    "clip_id": item_clip_id,
+                    "social_account_id": item_account_id,
+                    "post": post,
+                })
+            except SocialError as exc:
+                failed.append({
+                    "clip_id": item_clip_id,
+                    "social_account_id": item_account_id,
+                    "error": str(exc),
+                    "code": getattr(exc, "code", "social_error"),
+                })
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected error creating batch post for clip %s account %s",
+                    item_clip_id,
+                    item_account_id,
+                )
+                failed.append({
+                    "clip_id": item_clip_id,
+                    "social_account_id": item_account_id,
+                    "error": "Failed to create post. Please try again.",
+                    "code": "internal_error",
+                })
+
+        return {
+            "accepted": accepted,
+            "failed": failed,
+            "total": len(items),
+        }
 
     async def _enqueue_publish(
         self, post_id: str, attempts: int, defer_seconds: int = 0

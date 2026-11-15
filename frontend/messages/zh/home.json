@@ -57,6 +57,13 @@
     "length": "15–40 秒 · 约每 5 分钟 1 个片段",
     "framing": "MISFITZ 画框"
   },
+  "campaignRules": {
+    "label": "文案营销活动",
+    "none": "不使用营销活动",
+    "description": "来自“设置 → 营销活动”的可复用文案、标签和提及规则，应用于此视频的发布内容。",
+    "default": "默认",
+    "manage": "管理营销活动"
+  },
   "framingOptions": {
     "vertical": {
       "label": "自动 9:16",

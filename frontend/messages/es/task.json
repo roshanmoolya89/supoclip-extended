@@ -32,6 +32,7 @@
     "fallback": "Ninguno"
   },
   "back": "Biblioteca",
+  "selectClip": "Seleccionar {title}",
   "titleLabel": "Título de la generación",
   "saveTitle": "Guardar título",
   "cancelTitle": "Cancelar edición del título",
@@ -82,6 +83,10 @@
   "captionTemplate": "Plantilla de subtítulos",
   "selectStyle": "Elegir estilo",
   "defaultTemplate": "Predeterminado",
+  "campaign": "Campaña",
+  "campaignNone": "Sin campaña",
+  "campaignDefault": "predeterminada",
+  "campaignHint": "Reglas de descripciones, hashtags y menciones que se aplican al generar el contenido de los clips de esta tarea.",
   "brollTitle": "B-roll",
   "brollBody": "Añade metraje de archivo cuando se menciona algo que se puede mostrar. Al aplicar se conserva el B-roll existente y se completa en clips sin él; al desactivarlo se quita.",
   "cleanupTitle": "Limpieza del clip",

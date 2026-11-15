@@ -32,6 +32,9 @@ from ...database import get_db
 from ...database import AsyncSessionLocal
 from ...services.task_service import TaskService
 from ...services.video_service import VideoService
+from ...services.campaign_service import CampaignError, CampaignService
+from ...repositories.campaign_repository import CampaignRepository
+from ...social.base import SUPPORTED_PROVIDERS
 from ...media.upload_ingest import foreign_upload
 from ...repositories.upload_repository import get_stored_upload
 from ...services.billing_service import BillingService, BillingLimitExceeded
@@ -418,6 +421,22 @@ async def _require_task_owner(
     return task
 
 
+async def _resolve_task_campaign(
+    db: AsyncSession, user_id: str, requested: Any
+) -> Optional[str]:
+    """Validate the requested campaign, or fall back to the user's default."""
+    if requested is None:
+        default = await CampaignService(db).get_default_campaign(user_id)
+        return default["id"] if default else None
+    if not isinstance(requested, str) or not requested.strip():
+        raise HTTPException(status_code=422, detail="campaign_id must be a campaign id or null")
+    try:
+        campaign = await CampaignService(db).get_campaign(user_id, requested.strip())
+    except CampaignError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    return campaign["id"]
+
+
 async def _authorize_task_reader(
     request: Request, task_service: TaskService, db: AsyncSession, task_id: str
 ):
@@ -656,6 +675,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     user_id = await _get_user_id_from_headers(request, db)
     attempt.note_user(user_id)
     attempt.note_workflow(data.get("workflow"))
+    campaign_id = await _resolve_task_campaign(db, user_id, data.get("campaign_id"))
 
     # Get font options
     font_options = data.get("font_options", {})
@@ -805,6 +825,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                     upload_request_key=upload_request_key,
                     workflow=workflow_spec.workflow,
                     workflow_options=workflow_options,
+                    campaign_id=campaign_id,
                 )
             if getattr(task_service, "reused_upload_task", False):
                 return _queued_upload_task(
@@ -1117,20 +1138,47 @@ async def get_task_progress_sse(task_id: str, request: Request):
 async def update_task(
     task_id: str, request: Request, db: AsyncSession = Depends(get_db)
 ):
-    """Update task details (title)."""
+    """Update task details (title and/or attached campaign)."""
     try:
         data = await _read_json_object(request)
         title = data.get("title")
+        has_campaign = "campaign_id" in data
+        campaign_id = data.get("campaign_id")
 
-        if not isinstance(title, str) or not title.strip():
+        if title is None and not has_campaign:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        if title is not None and (not isinstance(title, str) or not title.strip()):
             raise HTTPException(status_code=400, detail="Title is required")
+        if has_campaign and campaign_id is not None and (
+            not isinstance(campaign_id, str) or not campaign_id.strip()
+        ):
+            raise HTTPException(
+                status_code=422, detail="campaign_id must be a campaign id or null"
+            )
 
         task_service = TaskService(db)
 
         task = await _require_task_owner(request, task_service, db, task_id)
 
-        # Update source title
-        await task_service.source_repo.update_source_title(db, task["source_id"], title)
+        if title is not None:
+            # Update source title
+            await task_service.source_repo.update_source_title(
+                db, task["source_id"], title
+            )
+
+        if has_campaign:
+            campaign_value = None
+            if campaign_id is not None:
+                try:
+                    campaign = await CampaignService(db).get_campaign(
+                        task["user_id"], campaign_id.strip()
+                    )
+                except CampaignError as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code, detail=str(exc)
+                    ) from None
+                campaign_value = campaign["id"]
+            await task_service.task_repo.set_task_campaign(db, task_id, campaign_value)
 
         return {"message": "Task updated successfully", "task_id": task_id}
 
@@ -1532,6 +1580,84 @@ async def regenerate_clip(
         raise HTTPException(
             status_code=500, detail=f"Error regenerating clip: {str(e)}"
         )
+
+
+@router.get("/{task_id}/social-content")
+async def get_task_social_content(
+    task_id: str,
+    request: Request,
+    clip_id: Optional[str] = None,
+    provider: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """List generated social post copy (per clip × platform) for this task."""
+    task_service = TaskService(db)
+    task = await _require_task_owner(request, task_service, db, task_id)
+    if provider and provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}",
+        )
+    content = await CampaignRepository.list_clip_content(
+        db,
+        task["user_id"],
+        task_id=task_id,
+        clip_ids=[clip_id] if clip_id else None,
+        provider=provider,
+    )
+    return {"content": content, "total": len(content)}
+
+
+@router.post("/{task_id}/social-content/regenerate")
+async def regenerate_task_social_content(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Regenerate social content for one clip, stale rows, or the entire task."""
+    task_service = TaskService(db)
+    task = await _require_task_owner(request, task_service, db, task_id)
+    if not task.get("campaign_id"):
+        raise HTTPException(
+            status_code=400,
+            detail="No campaign is attached to this task. Attach a campaign first.",
+        )
+
+    raw_body = await request.body()
+    body: Dict[str, Any] = {}
+    if raw_body and raw_body.strip():
+        body = await _read_json_object(request)
+
+    clip_id = body.get("clip_id")
+    provider = body.get("provider")
+    stale_only = bool(body.get("stale_only", False))
+
+    if provider and provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}",
+        )
+    if clip_id:
+        clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)
+        if not clip or clip.get("task_id") != task_id:
+            raise HTTPException(status_code=404, detail="Clip not found on this task")
+
+    from ...services.social_content.generation import request_social_content_generation
+
+    queued = await request_social_content_generation(
+        db,
+        task_id,
+        clip_id=clip_id,
+        provider=provider,
+        stale_only=stale_only,
+    )
+    return {
+        "status": "queued" if queued else "skipped",
+        "task_id": task_id,
+        "clip_id": clip_id,
+        "provider": provider,
+        "stale_only": stale_only,
+    }
 
 
 @router.post("/{task_id}/settings")

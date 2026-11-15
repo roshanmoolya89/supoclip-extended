@@ -13,6 +13,7 @@ import { downloadAllClips, downloadAllTranscripts } from "@/lib/clip-archive";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
+import type { Campaign } from "@/lib/campaigns";
 import { Button } from "@/components/ui/button";
 import { PageLoading, PageError } from "@/components/app/page-state";
 import { Input } from "@/components/ui/input";
@@ -55,15 +56,18 @@ import {
   MoreHorizontal,
   PauseCircle,
   RotateCcw,
+  Send,
   Settings2,
   Share2,
   Trash2,
   X,
 } from "lucide-react";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
+import { MatrixReviewDialog } from "@/components/app/matrix-review-dialog";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { HeroClipView } from "@/components/app/hero-clip-view";
 import { DownloadAllButton } from "@/components/app/download-all-button";
@@ -146,6 +150,18 @@ interface TaskDetails extends WorkflowTaskFields {
   clip_length?: string | null;
   add_subtitles?: boolean | null;
   error_code?: string | null;
+  campaign_id?: string | null;
+  creator_mentions?: {
+    creators?: Array<{
+      name: string;
+      role: string;
+      handles: Record<string, string>;
+      evidence?: string;
+    }>;
+    transcript_source?: string;
+    extracted_at?: string;
+  };
+  creator_mentions_status?: string | null;
 }
 
 // Params each note needs; a note missing one is not shown rather than shown half-filled.
@@ -185,6 +201,7 @@ function originalVideoUrl(task: Pick<TaskDetails, "source_type" | "source_url">)
 export default function TaskPage() {
   const t = useTranslations("task");
   const tLibrary = useTranslations("library");
+  const tSocial = useTranslations("social");
   const copyText = useCopyText();
   const locale = useLocale();
   const params = useParams();
@@ -212,6 +229,8 @@ export default function TaskPage() {
   const [socialConnections, setSocialConnections] = useState<SocialConnection[]>([]);
   const [socialProviders, setSocialProviders] = useState<SocialProviderStatus[]>([]);
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>([]);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [matrixOpen, setMatrixOpen] = useState(false);
 
   // null means "use the caption template's own value" — mirrors the create form's contract.
   const [projectFontFamily, setProjectFontFamily] = useState<string | null>(null);
@@ -222,6 +241,10 @@ export default function TaskPage() {
   const [projectPauseThresholdMs, setProjectPauseThresholdMs] = useState("1200");
   const [projectRemoveFillerWords, setProjectRemoveFillerWords] = useState(false);
   const [projectIncludeBroll, setProjectIncludeBroll] = useState(false);
+  // Campaign whose caption/hashtag/mention rules this task follows; loaded
+  // with the settings sheet so the picker mirrors the stored attachment.
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [projectCampaignId, setProjectCampaignId] = useState<string | null>(null);
   const [brollAvailable, setBrollAvailable] = useState(false);
   useEffect(() => {
     fetch("/api/broll/status")
@@ -232,6 +255,18 @@ export default function TaskPage() {
   const [projectFilteredWords, setProjectFilteredWords] = useState("");
   const [isApplyingSettings, setIsApplyingSettings] = useState(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
+  // Campaigns load once when the settings sheet is first opened.
+  useEffect(() => {
+    if (!settingsSheetOpen || campaigns.length > 0) return;
+    let cancelled = false;
+    void fetch("/api/campaigns", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setCampaigns(data.campaigns ?? []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [settingsSheetOpen, campaigns.length]);
   const [availableFonts, setAvailableFonts] = useState<FontOption[]>([]);
   const [deletingFontName, setDeletingFontName] = useState<string | null>(null);
   const [availableTemplates, setAvailableTemplates] = useState<
@@ -342,6 +377,7 @@ export default function TaskPage() {
         setProjectRemoveFillerWords(Boolean(taskData.remove_filler_words));
         setProjectIncludeBroll(Boolean(taskData.include_broll));
         setProjectFilteredWords((taskData.filtered_words || []).join(", "));
+        setProjectCampaignId(taskData.campaign_id ?? null);
         if (!sortChosen.current) {
           sortChosen.current = true;
           setSortBy(defaultSort(taskWorkflow(taskData)));
@@ -575,6 +611,17 @@ export default function TaskPage() {
         toast.error(await buildSupportError(response, t("errors.applySettings")));
         return;
       }
+      // The campaign attachment is its own PATCH (styling lives in /settings).
+      const campaignResponse = await fetch(`${taskApiUrl}/${params.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ campaign_id: projectCampaignId }),
+      });
+      if (!campaignResponse.ok) {
+        toast.error(await buildSupportError(campaignResponse, t("errors.applySettings")));
+        return;
+      }
+      setTask((current) => (current ? { ...current, campaign_id: projectCampaignId } : current));
       await fetchTaskStatus();
       setSettingsSheetOpen(false);
       toast.success(t("toasts.settingsApplied"));
@@ -856,6 +903,12 @@ export default function TaskPage() {
       busy={pendingAction === clip.id}
       best={bestScore > 0 && clip.virality_score === bestScore}
       partTotal={partTotal}
+      selected={selectedClipIds.includes(clip.id)}
+      onSelect={task?.status === "completed" && !readOnly ? (checked) => {
+        setSelectedClipIds((prev) =>
+          checked ? [...prev, clip.id] : prev.filter((id) => id !== clip.id)
+        );
+      } : undefined}
       onOpen={() => setFocusIndex(index)}
       onDownload={() => handleDownloadClip(clip)}
       onDelete={readOnly ? undefined : () => setDeletingClipId(clip.id)}
@@ -1228,6 +1281,37 @@ export default function TaskPage() {
                 </Select>
               </div>
 
+              {campaigns.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">{t("campaign")}</label>
+                  <Select
+                    value={projectCampaignId ?? "none"}
+                    onValueChange={(value) => setProjectCampaignId(value === "none" ? null : value)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">{t("campaignNone")}</SelectItem>
+                      {campaigns.map((campaign) => (
+                        <SelectItem key={campaign.id} value={campaign.id}>
+                          <div>
+                            <div className="font-medium">
+                              {campaign.name}
+                              {campaign.is_default ? ` · ${t("campaignDefault")}` : ""}
+                            </div>
+                            {campaign.description ? (
+                              <div className="text-xs text-muted-foreground">{campaign.description}</div>
+                            ) : null}
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{t("campaignHint")}</p>
+                </div>
+              )}
+
               {brollAvailable && (
                 <div className="rounded-lg border bg-muted p-3 space-y-2">
                   <label className="flex items-start gap-2 text-sm text-foreground/80">
@@ -1360,6 +1444,69 @@ export default function TaskPage() {
         reason={upgradeReason ?? { kind: "limit" }}
         billing={billingSummary}
         source="task_resume"
+      />
+
+      {/* Floating batch command bar for selected clips */}
+      {selectedClipIds.length > 0 && (
+        <div
+          className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 pointer-events-none"
+          style={{ animation: "command-bar-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) both" }}
+        >
+          <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-stone-800 bg-stone-950 p-2 shadow-2xl dark:border-stone-700 dark:bg-stone-800">
+            <div className="flex items-center gap-2 px-2">
+              <Checkbox
+                checked={
+                  selectedClipIds.length === sortedClips.length
+                    ? true
+                    : selectedClipIds.length > 0
+                    ? "indeterminate"
+                    : false
+                }
+                onCheckedChange={(checked) => {
+                  setSelectedClipIds(checked === true ? sortedClips.map((c) => c.id) : []);
+                }}
+                className="border-stone-600 data-[state=checked]:bg-white data-[state=checked]:text-stone-950 data-[state=checked]:border-white"
+                aria-label={tSocial("selectAll")}
+              />
+              <span className="text-sm font-medium text-white tabular-nums">
+                {selectedClipIds.length}{" "}
+                <span className="text-stone-400 font-normal">
+                  {tSocial("selectedClips", { count: selectedClipIds.length })}
+                </span>
+              </span>
+            </div>
+            <div className="h-4 w-px bg-stone-700" />
+            <Button
+              size="sm"
+              onClick={() => setMatrixOpen(true)}
+              className="gap-1.5 bg-brand text-brand-foreground hover:bg-brand/90"
+            >
+              <Send className="size-3.5" />
+              {tSocial("publishAllButton", { count: selectedClipIds.length })}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setSelectedClipIds([])}
+              className="text-stone-400 hover:text-white"
+            >
+              {tSocial("deselectAll")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <MatrixReviewDialog
+        open={matrixOpen}
+        onOpenChange={setMatrixOpen}
+        taskId={task?.id ?? String(params.id)}
+        clips={sortedClips.filter((c) => selectedClipIds.includes(c.id))}
+        connections={socialConnections}
+        providers={socialProviders}
+        onPublished={async () => {
+          await loadSocialPosts();
+          setSelectedClipIds([]);
+        }}
       />
     </main>
   );

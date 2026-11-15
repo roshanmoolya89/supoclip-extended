@@ -57,6 +57,13 @@
     "length": "15–40 seconds · about 1 clip per 5 min",
     "framing": "MISFITZ frame"
   },
+  "campaignRules": {
+    "label": "Caption campaign",
+    "none": "No campaign",
+    "description": "Reusable caption, hashtag and mention rules from Settings → Campaigns, applied to this video's post content.",
+    "default": "default",
+    "manage": "Manage campaigns"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

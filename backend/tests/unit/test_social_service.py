@@ -375,6 +375,26 @@ async def test_generate_caption_does_not_create_a_post(service, monkeypatch):
     assert not service.queue_adapter.jobs
 
 
+async def test_generate_caption_routes_to_campaign_content_service_when_campaign_attached(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.services.social_content.generation import SocialContentGenerationService
+
+    service.task_repo.tasks["task-1"]["campaign_id"] = "camp-123"
+    mock_generate = AsyncMock(return_value={
+        "id": "content-1",
+        "caption": "Campaign generated caption",
+        "title": "Campaign Title",
+        "hashtags": ["podcast", "ai"],
+    })
+    monkeypatch.setattr(SocialContentGenerationService, "generate_for_clip", mock_generate)
+
+    result = await service.generate_caption("user-1", task_id="task-1", clip_id="clip-1", provider="youtube")
+    assert result["caption"] == "Campaign generated caption"
+    assert result["title"] == "Campaign Title"
+    assert result["hashtags"] == ["podcast", "ai"]
+    mock_generate.assert_awaited_once_with("user-1", task_id="task-1", clip_id="clip-1", provider="youtube")
+
+
 async def test_generate_caption_failure_is_safe(service, monkeypatch):
     from unittest.mock import AsyncMock
     from src.services import social_caption_service
@@ -1586,3 +1606,167 @@ async def test_queued_tiktok_post_fails_readably_while_paused(service, tiktok_fl
     assert result["error_message"] == social_module.TIKTOK_PAUSED_MESSAGE
     # The worker has no platform: it asked about both before refusing.
     assert {platform for _, platform, _ in tiktok_flag["checks"][-2:]} == {"web", "ios"}
+
+
+# ----------------------------------------------------------------------
+# Phase 4: Defaulting from clip_social_content & Batch publishing
+# ----------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_create_post_defaults_from_clip_social_content(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.repositories.campaign_repository import CampaignRepository
+
+    account = await _connect(service)
+    generated_content = {
+        "id": "content-1",
+        "clip_id": "clip-1",
+        "provider": "youtube",
+        "campaign_id": "camp-xyz",
+        "title": "Defaulted YouTube Title",
+        "caption": "Defaulted caption text from campaign",
+        "hashtags": ["defaulted", "tags"],
+    }
+    monkeypatch.setattr(
+        CampaignRepository,
+        "get_clip_content",
+        AsyncMock(return_value=generated_content),
+    )
+
+    post = await service.create_post(
+        "user-1",
+        task_id="task-1",
+        clip_id="clip-1",
+        social_account_id=account["id"],
+        title=None,
+        caption=None,
+        hashtags=None,
+        privacy_level="public",
+        scheduled_for=None,
+    )
+    assert post["title"] == "Defaulted YouTube Title"
+    assert post["caption"] == "Defaulted caption text from campaign"
+    assert post["hashtags"] == ["defaulted", "tags"]
+    assert post["campaign_id"] == "camp-xyz"
+
+
+@pytest.mark.asyncio
+async def test_create_posts_batch_partial_success_and_failures(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.repositories.campaign_repository import CampaignRepository
+
+    account = await _connect(service)
+    monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
+
+    items = [
+        # Item 1: valid post
+        {
+            "clip_id": "clip-1",
+            "social_account_id": account["id"],
+            "title": "Valid Clip",
+            "caption": "Great video caption",
+        },
+        # Item 2: missing clip
+        {
+            "clip_id": "missing-clip",
+            "social_account_id": account["id"],
+            "caption": "Will fail",
+        },
+        # Item 3: unresolved placeholder without allow_placeholders
+        {
+            "clip_id": "clip-1",
+            "social_account_id": account["id"],
+            "title": "Clip with {{mention.instagram}}",
+            "caption": "Follow {{mention.youtube}} for more!",
+        },
+    ]
+
+    result = await service.create_posts_batch("user-1", items, task_id="task-1")
+    assert result["total"] == 3
+    assert len(result["accepted"]) == 1
+    assert result["accepted"][0]["clip_id"] == "clip-1"
+    assert result["accepted"][0]["post"]["title"] == "Valid Clip"
+
+    assert len(result["failed"]) == 2
+    failed_clips = [f["clip_id"] for f in result["failed"]]
+    assert "missing-clip" in failed_clips
+    assert "clip-1" in failed_clips
+    placeholder_failure = next(f for f in result["failed"] if f["clip_id"] == "clip-1")
+    assert "unresolved creator mention" in placeholder_failure["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_create_posts_batch_schedule_staggering(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.repositories.campaign_repository import CampaignRepository
+
+    account = await _connect(service)
+    monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
+
+    future_base = "2026-12-01T10:00:00Z"
+    items = [
+        {
+            "clip_id": "clip-1",
+            "social_account_id": account["id"],
+            "title": "Part 1",
+            "caption": "Caption 1",
+            "scheduled_for": future_base,
+        },
+        {
+            "clip_id": "clip-1",
+            "social_account_id": account["id"],
+            "title": "Part 2",
+            "caption": "Caption 2",
+            "scheduled_for": future_base,
+        },
+    ]
+
+    result = await service.create_posts_batch(
+        "user-1", items, stagger_seconds=300, task_id="task-1"
+    )
+    assert len(result["accepted"]) == 2
+    post1 = result["accepted"][0]["post"]
+    post2 = result["accepted"][1]["post"]
+    assert post1["status"] == "scheduled"
+    assert post2["status"] == "scheduled"
+
+    # Post 2 is staggered by 300s after Post 1
+    assert post2["scheduled_for"] == post1["scheduled_for"] + timedelta(seconds=300)
+
+
+@pytest.mark.asyncio
+async def test_batch_posts_api_route(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from src.api.routes import social
+    from src.database import get_db
+
+    account = await _connect(service)
+    app = FastAPI()
+    app.include_router(social.router)
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+
+    monkeypatch.setattr(social, "_allowed_user_id", AsyncMock(return_value="user-1"))
+    monkeypatch.setattr(social, "_service", lambda request, db: service)
+
+    payload = {
+        "task_id": "task-1",
+        "stagger_seconds": 60,
+        "posts": [
+            {
+                "clip_id": "clip-1",
+                "social_account_id": account["id"],
+                "title": "API batch post",
+                "caption": "API batch caption",
+            }
+        ],
+    }
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        resp = await http.post("/social/posts/batch", json=payload)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 1
+        assert len(data["accepted"]) == 1
+        assert data["accepted"][0]["post"]["title"] == "API batch post"

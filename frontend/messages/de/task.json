@@ -32,6 +32,7 @@
     "fallback": "Keiner"
   },
   "back": "Bibliothek",
+  "selectClip": "{title} auswählen",
   "titleLabel": "Titel der Generierung",
   "saveTitle": "Titel speichern",
   "cancelTitle": "Titelbearbeitung abbrechen",
@@ -82,6 +83,10 @@
   "captionTemplate": "Untertitelvorlage",
   "selectStyle": "Stil wählen",
   "defaultTemplate": "Standard",
+  "campaign": "Kampagne",
+  "campaignNone": "Keine Kampagne",
+  "campaignDefault": "Standard",
+  "campaignHint": "Regeln für Untertitel, Hashtags und Erwähnungen, die beim Erzeugen der Beitragsinhalte für die Clips dieser Aufgabe gelten.",
   "brollTitle": "B-Roll",
   "brollBody": "Fügt Stock-Footage ein, wo der Sprecher etwas Zeigbares nennt. Beim Anwenden bleibt vorhandenes B-Roll erhalten und Clips ohne bekommen welches; ausgeschaltet wird es entfernt.",
   "cleanupTitle": "Clip-Bereinigung",

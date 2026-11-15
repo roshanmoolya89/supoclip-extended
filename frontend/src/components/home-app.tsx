@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X,
+  Info, ListOrdered, Loader2, Megaphone, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
@@ -39,6 +39,7 @@ import { hasPaidAccess } from "@/lib/subscription-status";
 import { track } from "@/lib/datafast";
 import { taskPathFromCreate } from "@/lib/task-create";
 import { formatSupportMessage, parseApiError, type ApiErrorInfo } from "@/lib/api-error";
+import type { Campaign } from "@/lib/campaigns";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE, savedCaptionDefaults, STOCK_FONT_DEFAULTS } from "@/lib/font-options";
 import { fetchGenerations, type GenerationSummary } from "@/lib/generations";
 import { CLIP_LENGTHS, isClipLength, type ClipLength } from "@/lib/clip-duration";
@@ -162,6 +163,10 @@ export default function HomeApp() {
   const [captionTemplate, setCaptionTemplate] = useState("default");
   const [campaignStyle, setCampaignStyle] = useState<NonNullable<CreateSettings["campaignStyle"]>>("none");
   const isMisfitzCampaign = campaignStyle === "misfitz";
+  // Campaign caption/hashtag rules (Settings → Campaigns); the backend applies
+  // the user's default campaign when this is left unset.
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [campaignId, setCampaignId] = useState<string | null>(null);
   const [availableTemplates, setAvailableTemplates] = useState<CaptionTemplate[]>([]);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
   const [clipLength, setClipLength] = useState<ClipLength>("auto");
@@ -279,6 +284,29 @@ export default function HomeApp() {
     return () => { cancelled = true; };
   }, [session?.user?.id]);
 
+  // Campaign rule sets for the picker. A remembered pick must still exist;
+  // otherwise the user's default campaign applies (or no campaign).
+  useEffect(() => {
+    if (!session?.user?.id) {
+      setCampaigns([]);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/campaigns", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const list: Campaign[] = data.campaigns ?? [];
+        setCampaigns(list);
+        setCampaignId((current) => {
+          if (current && list.some((campaign) => campaign.id === current)) return current;
+          return data.default_id ?? null;
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [session?.user?.id]);
+
   // Saved settings fill in whatever the user hasn't already changed while they loaded.
   function applyCreateSettings(saved: CreateSettings) {
     const unlessChanged = <T,>(setter: React.Dispatch<React.SetStateAction<T>>, untouched: T, value: T | undefined) => {
@@ -287,6 +315,7 @@ export default function HomeApp() {
     unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
     unlessChanged(setCaptionTemplate, "default", saved.captionTemplate);
     unlessChanged<NonNullable<CreateSettings["campaignStyle"]>>(setCampaignStyle, "none", saved.campaignStyle);
+    unlessChanged<string | null>(setCampaignId, null, saved.campaignId);
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
     unlessChanged(setIncludeBroll, false, saved.includeBroll);
@@ -642,6 +671,7 @@ export default function HomeApp() {
   const settingsToSave = JSON.stringify({
     createSettings: {
       campaignStyle,
+      campaignId,
       workflow,
       captionTemplate,
       addSubtitles,
@@ -773,6 +803,9 @@ export default function HomeApp() {
         filtered_words: normalizedFilteredWords,
       };
       if (isMisfitzCampaign) request.campaign_style = "misfitz";
+      // Only sent when the user has campaigns; null is explicit "no campaign
+      // for this one", absent lets the backend apply the default campaign.
+      if (campaigns.length > 0) request.campaign_id = campaignId;
       // Plain highlights without instructions sends exactly the request it always has.
       const options: WorkflowOptions = {};
       if (activeWorkflow !== "highlights") {
@@ -1112,6 +1145,31 @@ export default function HomeApp() {
                       </div>
                     </div>
                   ) },
+                  ...(campaigns.length > 0 ? [{ id: "campaign-rules", label: t("campaignRules.label"), icon: <Megaphone />, value: campaigns.find((campaign) => campaign.id === campaignId)?.name ?? t("campaignRules.none"), content: (
+                    <div className="space-y-2">
+                      <p className="px-1 text-xs text-muted-foreground">{t("campaignRules.description")}</p>
+                      <div role="radiogroup" aria-label={t("campaignRules.label")} className="grid gap-1">
+                        <button type="button" role="radio" aria-checked={campaignId === null} disabled={controlsDisabled}
+                          onClick={() => setCampaignId(null)}
+                          className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", campaignId === null && "bg-muted")}>
+                          <span>{t("campaignRules.none")}</span>
+                          {campaignId === null && <Check className="size-4" />}
+                        </button>
+                        {campaigns.map((campaign) => (
+                          <button key={campaign.id} type="button" role="radio" aria-checked={campaignId === campaign.id} disabled={controlsDisabled}
+                            onClick={() => setCampaignId(campaign.id)}
+                            className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", campaignId === campaign.id && "bg-muted")}>
+                            <span className="truncate">{campaign.name}</span>
+                            <span className="flex items-center gap-1.5">
+                              {campaign.is_default && <span className="text-xs text-muted-foreground">{t("campaignRules.default")}</span>}
+                              {campaignId === campaign.id && <Check className="size-4" />}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      <Link href="/settings/campaigns" className="block px-1 text-xs text-muted-foreground underline-offset-2 hover:underline">{t("campaignRules.manage")}</Link>
+                    </div>
+                  ) }] : []),
                   { id: "length", label: lengthText("picker"), icon: <Timer />, value: isMisfitzCampaign ? t("campaignStyle.length") : lengthText(selectedLength), content: (
                     <>
                   <p className="mb-2 text-sm font-medium">{lengthText("title")}</p>

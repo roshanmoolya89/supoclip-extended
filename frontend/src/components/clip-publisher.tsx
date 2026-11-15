@@ -4,19 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import {
-  AlertCircle,
-  Check,
-  Clock,
-  ExternalLink,
-  Loader2,
-  MoreHorizontal,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Clock, ExternalLink, Loader2, MoreHorizontal, RefreshCw, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -60,8 +49,13 @@ import {
   type SocialPost,
   type SocialPostStatus,
   type SocialPrivacyLevel,
+  type SocialProviderId,
   type SocialProviderStatus,
 } from "@/lib/social";
+import {
+  findPlaceholders,
+  type ClipSocialContent,
+} from "@/lib/campaigns";
 import type { WorkflowClipFields } from "@/lib/workflows";
 
 interface PublishableClip extends WorkflowClipFields {
@@ -316,6 +310,10 @@ export function ClipPublishButton({
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [hashtags, setHashtags] = useState("");
+  const [copyByProvider, setCopyByProvider] = useState<
+    Partial<Record<SocialProviderId, { title: string; caption: string; hashtags: string; stale?: boolean; unresolved?: string[] }>>
+  >({});
+  const [activeTabProvider, setActiveTabProvider] = useState<SocialProviderId>("youtube");
   const [privacyByAccount, setPrivacyByAccount] = useState<Record<string, SocialPrivacyLevel | "">>({});
   const [accountPrivacy, setAccountPrivacy] = useState<Record<string, { levels: SocialPrivacyLevel[]; requiresPrivateAccount?: boolean; loading?: boolean; error?: string }>>({});
   const optionsEpoch = useRef(0);
@@ -344,12 +342,26 @@ export function ClipPublishButton({
   const selectedConnections = activeConnections.filter(
     (connection) => accountIds.includes(connection.id) && connection.status !== "reauth_required",
   );
+  const selectedPlatforms = useMemo(() => {
+    const set = new Set<SocialProviderId>();
+    for (const id of accountIds) {
+      const conn = activeConnections.find((c) => c.id === id);
+      if (conn) set.add(conn.provider);
+    }
+    return Array.from(set);
+  }, [accountIds, activeConnections]);
+  const currentProvider = (selectedPlatforms.includes(activeTabProvider)
+    ? activeTabProvider
+    : (selectedPlatforms[0] ?? activeConnections[0]?.provider ?? "youtube")) as SocialProviderId;
   const pendingConnections = selectedConnections.filter(
     (connection) => !submissions[connection.id] || submissions[connection.id].status === "failed",
   );
   const hasAccepted = Object.values(submissions).some((result) => result.status === "accepted");
   const hasTikTok = selectedConnections.some((connection) => connection.provider === "tiktok");
-  const titleMaxLength = selectedConnections.some((connection) => connection.provider === "youtube") ? 100 : 255;
+  const titleMaxLength = currentProvider === "youtube" ? 100 : 255;
+  const currentCopy = copyByProvider[currentProvider];
+  const currentPlaceholders = findPlaceholders(`${title} ${caption}`);
+
   const privacyFor = (id: string) => {
     if (activeConnections.find((c) => c.id === id)?.provider === "tiktok") return privacyByAccount[id] ?? "";
     const provider = providerForAccount(id);
@@ -388,9 +400,29 @@ export function ClipPublishButton({
     }
   };
 
-  const generateCaption = async (id: string) => {
-    const connection = activeConnections.find((item) => item.id === id);
-    if (!connection) return;
+  const switchPlatformTab = (prov: SocialProviderId) => {
+    setCopyByProvider((prev) => ({
+      ...prev,
+      [currentProvider]: {
+        title,
+        caption,
+        hashtags,
+        stale: prev[currentProvider]?.stale,
+        unresolved: prev[currentProvider]?.unresolved,
+      },
+    }));
+    setActiveTabProvider(prov);
+    const nextCopy = copyByProvider[prov];
+    if (nextCopy) {
+      setTitle(nextCopy.title);
+      setCaption(nextCopy.caption);
+      setHashtags(nextCopy.hashtags);
+    }
+  };
+
+  const generateCaption = async (id?: string, overrideProvider?: SocialProviderId) => {
+    const connection = id ? activeConnections.find((item) => item.id === id) : undefined;
+    const targetProvider: SocialProviderId = overrideProvider ?? connection?.provider ?? currentProvider;
     const request = ++captionRequest.current;
     const revision = captionRevision.current;
     setIsGeneratingCaption(true);
@@ -399,14 +431,24 @@ export function ClipPublishButton({
       const response = await fetch("/api/social/captions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task_id: taskId, clip_id: clip.id, provider: connection.provider }),
+        body: JSON.stringify({ task_id: taskId, clip_id: clip.id, provider: targetProvider }),
       });
       if (!response.ok) throw new Error(await readError(response, t("captionFailed")));
       const data = await response.json();
       if (typeof data.caption !== "string" || !data.caption.trim()) throw new Error(t("captionFailed"));
-      // A late response must never replace edits or a newer form's draft.
       if (request === captionRequest.current && revision === captionRevision.current) {
         setCaption(data.caption);
+        if (typeof data.title === "string") setTitle(data.title);
+        if (Array.isArray(data.hashtags)) setHashtags(data.hashtags.join(", "));
+        setCopyByProvider((prev) => ({
+          ...prev,
+          [targetProvider]: {
+            title: typeof data.title === "string" ? data.title : prev[targetProvider]?.title ?? title,
+            caption: data.caption,
+            hashtags: Array.isArray(data.hashtags) ? data.hashtags.join(", ") : prev[targetProvider]?.hashtags ?? hashtags,
+            stale: false,
+          },
+        }));
       }
     } catch (err) {
       if (request === captionRequest.current) {
@@ -436,9 +478,11 @@ export function ClipPublishButton({
     setError(null);
     setSubmissions({});
     const plannedCaption = clip.workflow_meta?.post_caption?.trim();
-    setTitle(clip.hook_title
-      || (clip.workflow_role === "part" && clip.part_number ? tTask("partLabel", { n: clip.part_number }) : t("clipFallback", { order: clip.clip_order })));
-    setCaption(plannedCaption || clip.text || "");
+    const defaultT = clip.hook_title
+      || (clip.workflow_role === "part" && clip.part_number ? tTask("partLabel", { n: clip.part_number }) : t("clipFallback", { order: clip.clip_order }));
+    const defaultC = plannedCaption || clip.text || "";
+    setTitle(defaultT);
+    setCaption(defaultC);
     setHashtags("");
     setSchedule(false);
     setScheduledFor(toLocalDateTimeInput(new Date(Date.now() + 60 * 60 * 1000)));
@@ -452,8 +496,36 @@ export function ClipPublishButton({
       if (connection.provider === "tiktok") void loadPrivacyOptions(connection.id, epoch);
     }
     setOpen(true);
-    // A series part arrives with a caption written for it (it teases the next part); keep it.
-    if (nextIds[0] && !plannedCaption) void generateCaption(nextIds[0]);
+
+    // Fetch existing clip social content for this clip
+    fetch(`/api/tasks/${taskId}/social-content?clip_id=${clip.id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.content) && data.content.length > 0) {
+          const map: typeof copyByProvider = {};
+          for (const item of data.content as ClipSocialContent[]) {
+            map[item.provider] = {
+              title: item.title ?? defaultT,
+              caption: item.caption ?? defaultC,
+              hashtags: item.hashtags?.join(", ") ?? "",
+              stale: item.stale,
+              unresolved: item.unresolved ?? [],
+            };
+          }
+          setCopyByProvider(map);
+          const firstProv = activeConnections.find((c) => nextIds.includes(c.id))?.provider ?? "youtube";
+          if (map[firstProv]) {
+            setTitle(map[firstProv].title);
+            setCaption(map[firstProv].caption);
+            setHashtags(map[firstProv].hashtags);
+          }
+        } else if (nextIds[0] && !plannedCaption) {
+          void generateCaption(nextIds[0]);
+        }
+      })
+      .catch(() => {
+        if (nextIds[0] && !plannedCaption) void generateCaption(nextIds[0]);
+      });
   };
 
   const toggleAccount = (id: string) => {
@@ -489,6 +561,22 @@ export function ClipPublishButton({
           setSubmissions((previous) => ({ ...previous, [connection.id]: result }));
           return result.status === "accepted";
         };
+
+        const prov = connection.provider;
+        const provCopy = copyByProvider[prov];
+        const postTitle = (prov === currentProvider ? title : provCopy?.title ?? title).trim();
+        const postCaption = (prov === currentProvider ? caption : provCopy?.caption ?? caption);
+        const postHashtags = parseHashtagInput(prov === currentProvider ? hashtags : provCopy?.hashtags ?? hashtags);
+
+        // Check for unresolved placeholders
+        const placeholders = findPlaceholders(`${postTitle} ${postCaption}`);
+        if (placeholders.length > 0) {
+          return record({
+            status: "failed",
+            message: t("unresolvedMentionWarning", { placeholder: placeholders.join(", ") }),
+          });
+        }
+
         let response: Response;
         try {
           response = await fetch("/api/social/posts", {
@@ -499,9 +587,9 @@ export function ClipPublishButton({
               task_id: taskId,
               clip_id: clip.id,
               social_account_id: connection.id,
-              title: title.trim(),
-              caption,
-              hashtags: parseHashtagInput(hashtags),
+              title: postTitle,
+              caption: postCaption,
+              hashtags: postHashtags,
               privacy_level: privacyFor(connection.id),
               ...(when ? { scheduled_for: when } : {}),
             }),
@@ -614,6 +702,29 @@ export function ClipPublishButton({
                   {hasAccepted && <p className="text-xs text-muted-foreground">{t("submittedHint")}</p>}
                 </fieldset>
 
+                {selectedPlatforms.length > 1 && (
+                  <div className="flex items-center gap-1.5 border-b pb-2">
+                    {selectedPlatforms.map((prov) => (
+                      <button
+                        key={prov}
+                        type="button"
+                        onClick={() => switchPlatformTab(prov)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          currentProvider === prov
+                            ? "border-foreground/40 bg-muted text-foreground"
+                            : "text-muted-foreground hover:bg-muted/40"
+                        }`}
+                      >
+                        <SocialProviderIcon provider={prov} className="size-3.5" />
+                        <span>{PROVIDER_LABELS[prov]}</span>
+                        {copyByProvider[prov]?.stale && (
+                          <span className="size-1.5 rounded-full bg-amber-500" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <Label htmlFor={`publish-title-${clip.id}`}>{t("title")}</Label>
                   <Input
@@ -630,12 +741,32 @@ export function ClipPublishButton({
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor={`publish-caption-${clip.id}`}>{t("caption")}</Label>
-                    <Button type="button" size="sm" variant="ghost" disabled={isGeneratingCaption || isSubmitting || pendingConnections.length === 0} onClick={() => void generateCaption(pendingConnections[0].id)}>
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor={`publish-caption-${clip.id}`}>{t("caption")}</Label>
+                      {currentCopy?.stale && (
+                        <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 gap-1 text-[10px]">
+                          <AlertTriangle className="size-3" />
+                          {t("staleBadge")}
+                        </Badge>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isGeneratingCaption || isSubmitting || pendingConnections.length === 0}
+                      onClick={() => void generateCaption(pendingConnections[0]?.id, currentProvider)}
+                    >
                       {isGeneratingCaption ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-                      {isGeneratingCaption ? t("generatingCaption") : t("generateCaption")}
+                      {isGeneratingCaption ? t("generatingCaption") : currentCopy?.stale ? t("regenerate") : t("generateCaption")}
                     </Button>
                   </div>
+                  {currentPlaceholders.length > 0 && (
+                    <p role="alert" className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                      <AlertCircle className="size-3.5 shrink-0" />
+                      <span>{t("unresolvedMentionWarning", { placeholder: currentPlaceholders.join(", ") })}</span>
+                    </p>
+                  )}
                   <Textarea
                     id={`publish-caption-${clip.id}`}
                     value={caption}

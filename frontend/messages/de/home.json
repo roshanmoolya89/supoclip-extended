@@ -57,6 +57,13 @@
     "length": "15–40 Sekunden · etwa 1 Clip pro 5 Min.",
     "framing": "MISFITZ-Rahmen"
   },
+  "campaignRules": {
+    "label": "Text-Kampagne",
+    "none": "Keine Kampagne",
+    "description": "Wiederverwendbare Regeln für Untertitel, Hashtags und Erwähnungen aus Einstellungen → Kampagnen, angewendet auf die Beitragsinhalte dieses Videos.",
+    "default": "Standard",
+    "manage": "Kampagnen verwalten"
+  },
   "framingOptions": {
     "vertical": {
       "label": "Auto 9:16",

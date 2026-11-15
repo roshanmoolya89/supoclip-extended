@@ -1,0 +1,60 @@
+{
+  "page": {
+    "title": "Campanhas",
+    "description": "Regras reutilizáveis de legenda, hashtag e menção que moldam o conteúdo gerado para cada clipe e plataforma.",
+    "listHeading": "Suas campanhas"
+  },
+  "list": {
+    "create": "Nova campanha",
+    "empty": "Ainda não há campanhas",
+    "emptyHint": "Crie uma campanha para definir como legendas, hashtags e créditos de criador são escritos para seus clipes.",
+    "loadFailed": "Não foi possível carregar as campanhas.",
+    "defaultBadge": "Padrão",
+    "setDefault": "Tornar padrão",
+    "edit": "Editar",
+    "delete": "Excluir"
+  },
+  "deleteConfirm": "Excluir a campanha \"{name}\"? As tarefas que a usam continuam funcionando e o conteúdo gerado permanece.",
+  "form": {
+    "createTitle": "Nova campanha",
+    "editTitle": "Editar campanha",
+    "description": "As regras são apenas o modelo — legendas são geradas por clipe e por plataforma usando a transcrição do clipe.",
+    "nameLabel": "Nome",
+    "namePlaceholder": "ex. Coleção de verão 2026",
+    "nameRequired": "É necessário um nome de campanha.",
+    "descriptionLabel": "Descrição (opcional)",
+    "applyDefault": "Usar em todas as novas tarefas",
+    "applyDefaultHint": "Esta campanha é aplicada automaticamente ao criar uma tarefa, a menos que você escolha outra.",
+    "platformsLabel": "Plataformas",
+    "platformsHint": "Deixe vazio para abranger todas as plataformas conectadas.",
+    "rulesTitle": "Regras de conteúdo",
+    "captionStructureLabel": "Estrutura da legenda",
+    "captionStructurePlaceholder": "ex. Frase de gancho, um ponto de valor, chamada para ação, linha de créditos",
+    "titleLabel": "Regras do título",
+    "titlePlaceholder": "ex.: Menos de 60 caracteres, caixa de frase, gancho de curiosidade",
+    "creditsLabel": "Linha de créditos",
+    "creditsPlaceholder": "ex. Clipe de @{creator} — reposte com créditos",
+    "mentionLabel": "Política de menções",
+    "mentionPlaceholder": "ex. Sempre credite o criador em destaque com o handle da plataforma dele",
+    "mentionHint": "As menções são resolvidas pela transcrição do vídeo em cada plataforma. O que não puder ser resolvido vira um marcador ({'{mention.platform}'}) que você preenche antes de publicar.",
+    "toneLabel": "Tom",
+    "tonePlaceholder": "ex. Informal, enérgico",
+    "hashtagsLabel": "Hashtags obrigatórias",
+    "hashtagsPlaceholder": "#tag1 #tag2",
+    "maxHashtagsLabel": "Máx. de hashtags",
+    "overridesTitle": "Overrides por plataforma",
+    "overridesHint": "Regras opcionais que substituem as gerais em uma plataforma específica.",
+    "overrideCaptionLabel": "Regras de legenda para esta plataforma",
+    "overrideHashtagsLabel": "Hashtags para esta plataforma",
+    "cancel": "Cancelar",
+    "save": "Salvar campanha",
+    "saving": "Salvando…"
+  },
+  "toasts": {
+    "created": "Campanha criada",
+    "saved": "Campanha salva",
+    "deleted": "Campanha excluída",
+    "setDefault": "Campanha padrão atualizada",
+    "failed": "Algo deu errado"
+  }
+}

@@ -349,6 +349,7 @@ class TaskService(ClipEditingMixin):
         upload_request_key: Optional[str] = None,
         workflow: str = "highlights",
         workflow_options: Optional[Dict[str, Any]] = None,
+        campaign_id: Optional[str] = None,
     ) -> str:
         """
         Create a new task with associated source.
@@ -409,6 +410,7 @@ class TaskService(ClipEditingMixin):
             charge_minutes=self.config.monetization_enabled,
             workflow=workflow,
             workflow_options=workflow_options,
+            campaign_id=campaign_id,
         )
 
         if upload_request_key and url.startswith("upload://"):

@@ -1,0 +1,60 @@
+{
+  "page": {
+    "title": "Campaigns",
+    "description": "Reusable caption, hashtag and mention rules that shape the post content generated for each clip and platform.",
+    "listHeading": "Your campaigns"
+  },
+  "list": {
+    "create": "New campaign",
+    "empty": "No campaigns yet",
+    "emptyHint": "Create a campaign to define how captions, hashtags and creator credits are written for your clips.",
+    "loadFailed": "Couldn't load campaigns.",
+    "defaultBadge": "Default",
+    "setDefault": "Make default",
+    "edit": "Edit",
+    "delete": "Delete"
+  },
+  "deleteConfirm": "Delete the campaign \"{name}\"? Tasks using it keep working, and its generated content stays in place.",
+  "form": {
+    "createTitle": "New campaign",
+    "editTitle": "Edit campaign",
+    "description": "Rules are the template only — captions are generated per clip and per platform using the clip's transcript.",
+    "nameLabel": "Name",
+    "namePlaceholder": "e.g. Summer Drop 2026",
+    "nameRequired": "A campaign name is required.",
+    "descriptionLabel": "Description (optional)",
+    "applyDefault": "Use for all new tasks",
+    "applyDefaultHint": "This campaign is applied automatically when you create a task, unless you pick a different one.",
+    "platformsLabel": "Platforms",
+    "platformsHint": "Leave empty to target every connected platform.",
+    "rulesTitle": "Content rules",
+    "captionStructureLabel": "Caption structure",
+    "captionStructurePlaceholder": "e.g. Hook line, one value point, call to action, credits line",
+    "titleLabel": "Title rules",
+    "titlePlaceholder": "e.g. Under 60 characters, sentence case, curiosity hook",
+    "creditsLabel": "Credits line",
+    "creditsPlaceholder": "e.g. Clip from @{creator} — repost with credit",
+    "mentionLabel": "Mention policy",
+    "mentionPlaceholder": "e.g. Always credit the featured creator with their platform handle",
+    "mentionHint": "Mentions are resolved from the video transcript per platform. Anything the generator can't resolve becomes a placeholder ({'{mention.platform}'}) that you fill in before publishing.",
+    "toneLabel": "Tone",
+    "tonePlaceholder": "e.g. Casual, energetic",
+    "hashtagsLabel": "Required hashtags",
+    "hashtagsPlaceholder": "#tag1 #tag2",
+    "maxHashtagsLabel": "Max hashtags",
+    "overridesTitle": "Per-platform overrides",
+    "overridesHint": "Optional rules that replace the general ones for a specific platform.",
+    "overrideCaptionLabel": "Caption rules for this platform",
+    "overrideHashtagsLabel": "Hashtags for this platform",
+    "cancel": "Cancel",
+    "save": "Save campaign",
+    "saving": "Saving…"
+  },
+  "toasts": {
+    "created": "Campaign created",
+    "saved": "Campaign saved",
+    "deleted": "Campaign deleted",
+    "setDefault": "Default campaign updated",
+    "failed": "Something went wrong"
+  }
+}

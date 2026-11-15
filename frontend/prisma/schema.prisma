@@ -110,6 +110,8 @@ model User {
   social_accounts     SocialAccount[]
   social_oauth_states SocialOauthState[]
   social_posts        SocialPost[]
+  campaigns           Campaign[]
+  clip_social_content ClipSocialContent[]
 
   @@map("users")
   feature_tours UserFeatureTour[]
@@ -244,6 +246,12 @@ model Task {
   caption_template     String?   @default("default") @db.VarChar(50)
   include_broll        Boolean?  @default(false)
 
+  // Campaign whose caption/hashtag/mention rules shape this task's post content.
+  campaign_id          String?   @db.VarChar(36)
+  // Creators and per-platform handles found in the transcript (pending, completed, failed, skipped).
+  creator_mentions        Json      @default("{}") @db.JsonB
+  creator_mentions_status String?   @db.VarChar(20)
+
   created_at           DateTime  @default(now()) @db.Timestamptz
   updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz
 
@@ -311,6 +319,8 @@ model SocialPost {
   clip_id                String?   @db.VarChar(36)
   social_account_id      String?   @db.VarChar(36)
   provider               String    @db.VarChar(20)
+  // Campaign whose rules shaped this post's copy (backend-owned FK).
+  campaign_id            String?   @db.VarChar(36)
   status                 String    @default("queued") @db.VarChar(20)
   scheduled_for          DateTime? @db.Timestamptz
   title                  String?   @db.VarChar(255)
@@ -367,6 +377,55 @@ model SocialPostMetric {
 
   @@index([post_id, captured_at(sort: Desc)], map: "idx_social_post_metrics_post_id")
   @@map("social_post_metrics")
+}
+
+// Campaign caption/hashtag/mention rules (the template; content is generated
+// per clip). Owned by the backend; mirrored here like the social tables.
+model Campaign {
+  id                 String   @id @default(dbgenerated("(uuid_generate_v4())::text")) @db.VarChar(36)
+  user_id            String   @db.VarChar(36)
+  name               String   @db.VarChar(120)
+  description        String?
+  is_default         Boolean  @default(false)
+  rules              Json     @default("{}") @db.JsonB
+  platform_overrides Json     @default("{}") @db.JsonB
+  platforms          String[] @default([])
+  created_at         DateTime @default(now()) @db.Timestamptz
+  updated_at         DateTime @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_campaigns_user_id")
+  @@map("campaigns")
+}
+
+// Generated per-platform post content for a clip (one row per clip per provider).
+// The clip_id FK lives in generated_clips (backend-owned), like social_posts.
+model ClipSocialContent {
+  id            String   @id @default(dbgenerated("(uuid_generate_v4())::text")) @db.VarChar(36)
+  user_id       String   @db.VarChar(36)
+  task_id       String?  @db.VarChar(36)
+  clip_id       String?  @db.VarChar(36)
+  campaign_id   String?  @db.VarChar(36)
+  provider      String   @db.VarChar(20)
+  title         String?  @db.VarChar(255)
+  caption       String?
+  hashtags      String[] @default([])
+  mentions      Json     @default("{}") @db.JsonB
+  unresolved    Json     @default("[]") @db.JsonB
+  warnings      Json     @default("[]") @db.JsonB
+  stale         Boolean  @default(false)
+  generated_at  DateTime @default(now()) @db.Timestamptz
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_clip_social_content_user_id")
+  @@index([task_id], map: "idx_clip_social_content_task_id")
+  @@index([clip_id], map: "idx_clip_social_content_clip_id")
+  @@unique([clip_id, provider], map: "idx_clip_social_content_clip_provider")
+  @@map("clip_social_content")
 }
 
 model Source {

@@ -1,0 +1,253 @@
+"""
+Campaign service - CRUD and validation for reusable caption/hashtag/mention
+rule sets, and the campaign attachment on tasks.
+
+Campaigns are the *template*: rules only. Actual per-clip, per-platform
+content is generated later (see the social content stage) and stored in
+``clip_social_content``.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..social.base import SUPPORTED_PROVIDERS
+from ..repositories.campaign_repository import CampaignRepository
+
+logger = logging.getLogger(__name__)
+
+MAX_NAME_LENGTH = 120
+MAX_DESCRIPTION_LENGTH = 500
+MAX_RULES_TEXT_LENGTH = 2000
+MAX_HASHTAGS = 30
+MAX_PLATFORMS = len(SUPPORTED_PROVIDERS)
+
+
+class CampaignError(Exception):
+    """Base class for user-facing campaign errors."""
+
+    status_code = 400
+
+
+class CampaignNotFound(CampaignError):
+    status_code = 404
+
+
+def _clean_hashtag_list(value: Any, *, field: str) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
+        raise CampaignError(f"{field} must be a list of strings")
+    cleaned: List[str] = []
+    seen: set = set()
+    for tag in value:
+        normalized = tag.strip().lstrip("#").strip()
+        if not normalized:
+            continue
+        key = normalized.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(normalized)
+        if len(cleaned) >= MAX_HASHTAGS:
+            break
+    return cleaned
+
+
+def _validate_rules(rules: Any) -> Dict[str, Any]:
+    """Validate the documented ``rules`` keys; unknown keys are kept as-is."""
+    if rules is None:
+        return {}
+    if not isinstance(rules, dict):
+        raise CampaignError("rules must be an object")
+    hashtag_rules = rules.get("hashtag_rules")
+    if hashtag_rules is not None:
+        if not isinstance(hashtag_rules, dict):
+            raise CampaignError("rules.hashtag_rules must be an object")
+        cleaned = dict(hashtag_rules)
+        cleaned["required"] = _clean_hashtag_list(
+            hashtag_rules.get("required"), field="rules.hashtag_rules.required"
+        )
+        cleaned["optional"] = _clean_hashtag_list(
+            hashtag_rules.get("optional"), field="rules.hashtag_rules.optional"
+        )
+        max_count = hashtag_rules.get("max_count")
+        if max_count is not None and (
+            not isinstance(max_count, int) or not 0 < max_count <= MAX_HASHTAGS
+        ):
+            raise CampaignError(f"rules.hashtag_rules.max_count must be 1..{MAX_HASHTAGS}")
+        rules = {**rules, "hashtag_rules": cleaned}
+    for key in ("caption_structure", "title_rules", "credits_line", "mention_policy", "tone"):
+        value = rules.get(key)
+        if value is not None and (not isinstance(value, str) or len(value) > MAX_RULES_TEXT_LENGTH):
+            raise CampaignError(
+                f"rules.{key} must be text of at most {MAX_RULES_TEXT_LENGTH} characters"
+            )
+    return rules
+
+
+def _validate_platform_overrides(overrides: Any) -> Dict[str, Any]:
+    if overrides is None:
+        return {}
+    if not isinstance(overrides, dict):
+        raise CampaignError("platform_overrides must be an object keyed by platform")
+    cleaned: Dict[str, Any] = {}
+    for provider, override in overrides.items():
+        if provider not in SUPPORTED_PROVIDERS:
+            raise CampaignError(
+                f"Unknown platform '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}"
+            )
+        if override is None:
+            continue
+        if not isinstance(override, dict):
+            raise CampaignError(f"platform_overrides.{provider} must be an object")
+        cleaned[provider] = {
+            key: value
+            for key, value in override.items()
+            if key in ("caption_structure", "title_rules", "hashtags", "credits_line", "mention_policy")
+        }
+        hashtags = cleaned[provider].get("hashtags")
+        if hashtags is not None:
+            cleaned[provider]["hashtags"] = _clean_hashtag_list(
+                hashtags, field=f"platform_overrides.{provider}.hashtags"
+            )
+    return cleaned
+
+
+def _validate_platforms(platforms: Any) -> List[str]:
+    if platforms is None:
+        return []
+    if not isinstance(platforms, list) or not all(isinstance(p, str) for p in platforms):
+        raise CampaignError("platforms must be a list of platform names")
+    seen: set = set()
+    cleaned: List[str] = []
+    for platform in platforms:
+        if platform not in SUPPORTED_PROVIDERS:
+            raise CampaignError(
+                f"Unknown platform '{platform}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}"
+            )
+        if platform not in seen:
+            seen.add(platform)
+            cleaned.append(platform)
+        if len(cleaned) >= MAX_PLATFORMS:
+            break
+    return cleaned
+
+
+class CampaignService:
+    """User-facing campaign management."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def list_campaigns(self, user_id: str) -> List[Dict[str, Any]]:
+        return await CampaignRepository.list_campaigns(self.db, user_id)
+
+    async def get_campaign(self, user_id: str, campaign_id: str) -> Dict[str, Any]:
+        campaign = await CampaignRepository.get_campaign(self.db, user_id, campaign_id)
+        if not campaign:
+            raise CampaignNotFound("Campaign not found")
+        return campaign
+
+    async def get_default_campaign(self, user_id: str) -> Optional[Dict[str, Any]]:
+        return await CampaignRepository.get_default_campaign(self.db, user_id)
+
+    async def create_campaign(
+        self,
+        user_id: str,
+        *,
+        name: str,
+        description: Optional[str] = None,
+        is_default: bool = False,
+        rules: Optional[Dict[str, Any]] = None,
+        platform_overrides: Optional[Dict[str, Any]] = None,
+        platforms: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        name = (name or "").strip()
+        if not name or len(name) > MAX_NAME_LENGTH:
+            raise CampaignError(
+                f"A campaign name of 1..{MAX_NAME_LENGTH} characters is required"
+            )
+        description = (description or "").strip() or None
+        if description and len(description) > MAX_DESCRIPTION_LENGTH:
+            raise CampaignError(
+                f"Description must be at most {MAX_DESCRIPTION_LENGTH} characters"
+            )
+        if is_default:
+            # The unique partial index allows only one default per user, so
+            # demote the others before this insert.
+            await CampaignRepository.clear_default(self.db, user_id, keep_id="")
+        campaign = await CampaignRepository.create_campaign(
+            self.db,
+            user_id=user_id,
+            name=name,
+            description=description,
+            is_default=bool(is_default),
+            rules=_validate_rules(rules),
+            platform_overrides=_validate_platform_overrides(platform_overrides),
+            platforms=_validate_platforms(platforms),
+        )
+        return campaign
+
+    async def update_campaign(
+        self, user_id: str, campaign_id: str, **fields: Any
+    ) -> Dict[str, Any]:
+        await self.get_campaign(user_id, campaign_id)
+        if "name" in fields:
+            name = (fields["name"] or "").strip()
+            if not name or len(name) > MAX_NAME_LENGTH:
+                raise CampaignError(
+                    f"A campaign name of 1..{MAX_NAME_LENGTH} characters is required"
+                )
+            fields["name"] = name
+        if "description" in fields:
+            description = (fields["description"] or "").strip() or None
+            if description and len(description) > MAX_DESCRIPTION_LENGTH:
+                raise CampaignError(
+                    f"Description must be at most {MAX_DESCRIPTION_LENGTH} characters"
+                )
+            fields["description"] = description
+        if "rules" in fields:
+            fields["rules"] = _validate_rules(fields["rules"])
+        if "platform_overrides" in fields:
+            fields["platform_overrides"] = _validate_platform_overrides(
+                fields["platform_overrides"]
+            )
+        if "platforms" in fields:
+            fields["platforms"] = _validate_platforms(fields["platforms"])
+        if fields.get("is_default"):
+            # The unique partial index allows only one default per user, so
+            # demote the others before this update.
+            await CampaignRepository.clear_default(self.db, user_id, keep_id=campaign_id)
+        campaign = await CampaignRepository.update_campaign(
+            self.db, user_id, campaign_id, **fields
+        )
+        if not campaign:
+            raise CampaignNotFound("Campaign not found")
+        # Rule changes make previously generated content stale; the UI offers
+        # regeneration per clip or in bulk (review screen).
+        rules_changed = any(
+            key in fields for key in ("rules", "platform_overrides", "platforms")
+        )
+        if rules_changed:
+            await CampaignRepository.mark_campaign_contents_stale(
+                self.db, user_id, campaign_id
+            )
+        return campaign
+
+    async def set_default_campaign(self, user_id: str, campaign_id: str) -> Dict[str, Any]:
+        campaign = await self.get_campaign(user_id, campaign_id)
+        await CampaignRepository.clear_default(self.db, user_id, keep_id=campaign_id)
+        updated = await CampaignRepository.update_campaign(
+            self.db, user_id, campaign_id, is_default=True
+        )
+        assert updated is not None
+        return updated
+
+    async def delete_campaign(self, user_id: str, campaign_id: str) -> bool:
+        # Ownership check first so a foreign id cannot probe deletion.
+        await self.get_campaign(user_id, campaign_id)
+        return await CampaignRepository.delete_campaign(self.db, user_id, campaign_id)
