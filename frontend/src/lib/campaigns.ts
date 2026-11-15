@@ -16,6 +16,7 @@ export type CampaignRules = {
   credits_line?: string;
   mention_policy?: string;
   tone?: string;
+  topics_to_avoid?: string;
   hashtag_rules?: CampaignHashtagRules;
 };
 

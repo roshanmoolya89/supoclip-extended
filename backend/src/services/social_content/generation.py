@@ -161,6 +161,8 @@ def build_generation_prompt(
         parts.append(f"- Mention policy: {merged_rules['mention_policy']}")
     if merged_rules.get("credits_line"):
         parts.append(f"- Credits line: {merged_rules['credits_line']}")
+    if merged_rules.get("topics_to_avoid"):
+        parts.append(f"- Guardrails / Topics to avoid: {merged_rules['topics_to_avoid']}")
 
     hr = merged_rules.get("hashtag_rules") or {}
     if hr.get("required"):
@@ -224,6 +226,8 @@ def build_batch_generation_prompt(
         parts.append(f"- Mention policy: {merged_rules['mention_policy']}")
     if merged_rules.get("credits_line"):
         parts.append(f"- Credits line: {merged_rules['credits_line']}")
+    if merged_rules.get("topics_to_avoid"):
+        parts.append(f"- Guardrails / Topics to avoid: {merged_rules['topics_to_avoid']}")
 
     hr = merged_rules.get("hashtag_rules") or {}
     if hr.get("required"):

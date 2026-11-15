@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-15
 
+- **New:** Import campaign rules directly from raw Discord or Whop briefs using AI to extract caption structures, hashtags, platforms, and guardrails automatically. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **New:** Select multiple clips on a generation page to review and batch-publish them in a matrix view across connected social platforms, with per-platform copy, creator mention resolution, and staggered scheduling. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **New:** Campaigns let you define reusable caption, hashtag and mention rules — including per-platform overrides — and pick a default campaign that new generations follow. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **New:** When creating a generation you can pick which campaign's caption rules to apply (or none), the choice is remembered for the next one, and you can switch the campaign of an existing task from its settings. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))

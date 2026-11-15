@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Megaphone, Plus, Star, Trash2 } from "lucide-react";
+import { Loader2, Megaphone, Plus, Sparkles, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +34,7 @@ type Draft = {
   credits_line: string;
   mention_policy: string;
   tone: string;
+  topics_to_avoid: string;
   required_hashtags: string;
   max_hashtags: string;
   overrides: Record<string, { caption_structure: string; hashtags: string }>;
@@ -52,6 +53,7 @@ function emptyDraft(): Draft {
     credits_line: "",
     mention_policy: "",
     tone: "",
+    topics_to_avoid: "",
     required_hashtags: "",
     max_hashtags: "",
     overrides: Object.fromEntries(
@@ -73,6 +75,7 @@ function campaignToDraft(campaign: Campaign): Draft {
     credits_line: rules.credits_line ?? "",
     mention_policy: rules.mention_policy ?? "",
     tone: rules.tone ?? "",
+    topics_to_avoid: (rules as Record<string, unknown>).topics_to_avoid as string ?? "",
     required_hashtags: formatHashtagList(hashtagRules.required),
     max_hashtags: hashtagRules.max_count ? String(hashtagRules.max_count) : "",
     overrides: Object.fromEntries(
@@ -116,6 +119,7 @@ function draftToPayload(draft: Draft): CampaignPayload {
   if (draft.credits_line.trim()) rules.credits_line = draft.credits_line.trim();
   if (draft.mention_policy.trim()) rules.mention_policy = draft.mention_policy.trim();
   if (draft.tone.trim()) rules.tone = draft.tone.trim();
+  if (draft.topics_to_avoid.trim()) rules.topics_to_avoid = draft.topics_to_avoid.trim();
   if (Object.keys(hashtagRules).length > 0) rules.hashtag_rules = hashtagRules;
 
   return {
@@ -136,6 +140,8 @@ export default function CampaignsSettingsPage() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [briefText, setBriefText] = useState("");
+  const [isExtracting, setIsExtracting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -157,12 +163,81 @@ export default function CampaignsSettingsPage() {
 
   const startCreate = () => {
     setDraft(emptyDraft());
+    setBriefText("");
+    setIsExtracting(false);
     setEditingId("new");
   };
 
   const startEdit = (campaign: Campaign) => {
     setDraft(campaignToDraft(campaign));
+    setBriefText("");
+    setIsExtracting(false);
     setEditingId(campaign.id);
+  };
+
+  const handleExtractBrief = async () => {
+    const text = briefText.trim();
+    if (!text) return;
+    setIsExtracting(true);
+    try {
+      const response = await fetch("/api/campaigns/extract-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        throw new Error(detail?.detail || t("form.extractFailed"));
+      }
+      const data = await response.json();
+      const ext = data.extracted;
+      if (ext) {
+        const extRules = ext.rules || {};
+        const extHash = extRules.hashtag_rules || {};
+        const extOverrides = ext.platform_overrides || {};
+
+        setDraft((prev) => {
+          const nextOverrides = { ...prev.overrides };
+          for (const prov of OVERRIDE_PLATFORMS) {
+            if (extOverrides[prov]) {
+              nextOverrides[prov] = {
+                caption_structure:
+                  extOverrides[prov].caption_structure ?? nextOverrides[prov]?.caption_structure ?? "",
+                hashtags: Array.isArray(extOverrides[prov].hashtags)
+                  ? formatHashtagList(extOverrides[prov].hashtags)
+                  : nextOverrides[prov]?.hashtags ?? "",
+              };
+            }
+          }
+          return {
+            ...prev,
+            name: ext.name || prev.name,
+            description: ext.description ?? prev.description,
+            platforms:
+              Array.isArray(ext.platforms) && ext.platforms.length > 0
+                ? ext.platforms
+                : prev.platforms,
+            caption_structure: extRules.caption_structure ?? prev.caption_structure,
+            title_rules: extRules.title_rules ?? prev.title_rules,
+            credits_line: extRules.credits_line ?? prev.credits_line,
+            mention_policy: extRules.mention_policy ?? prev.mention_policy,
+            tone: extRules.tone ?? prev.tone,
+            topics_to_avoid: extRules.topics_to_avoid ?? prev.topics_to_avoid,
+            required_hashtags:
+              Array.isArray(extHash.required) && extHash.required.length > 0
+                ? formatHashtagList(extHash.required)
+                : prev.required_hashtags,
+            max_hashtags: extHash.max_count ? String(extHash.max_count) : prev.max_hashtags,
+            overrides: nextOverrides,
+          };
+        });
+        toast.success(t("form.extractSuccess"));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("form.extractFailed"));
+    } finally {
+      setIsExtracting(false);
+    }
   };
 
   const save = async () => {
@@ -294,6 +369,41 @@ export default function CampaignsSettingsPage() {
         <p className="mt-1 text-sm text-muted-foreground">{t("form.description")}</p>
 
         <div className="mt-6 space-y-6">
+          {/* AI Brief Importer */}
+          <div className="rounded-xl border bg-muted/30 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-4 text-brand" />
+              <h2 className="text-sm font-semibold">{t("form.importBriefTitle")}</h2>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("form.importBriefDescription")}
+            </p>
+            <Textarea
+              value={briefText}
+              onChange={(event) => setBriefText(event.target.value)}
+              placeholder={t("form.importBriefPlaceholder")}
+              rows={4}
+              className="text-xs font-mono"
+              disabled={isExtracting}
+            />
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleExtractBrief}
+                disabled={isExtracting || !briefText.trim()}
+                className="gap-1.5"
+              >
+                {isExtracting ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                {isExtracting ? t("form.extracting") : t("form.extractButton")}
+              </Button>
+            </div>
+          </div>
+
           <section>
             <Label htmlFor="campaign-name">{t("form.nameLabel")}</Label>
             <Input
@@ -400,6 +510,16 @@ export default function CampaignsSettingsPage() {
                   value={draft.tone}
                   onChange={(event) => set("tone", event.target.value)}
                   className="mt-1.5"
+                />
+              </div>
+              <div>
+                <Label htmlFor="campaign-topics-avoid">{t("form.topicsToAvoidLabel")}</Label>
+                <Textarea
+                  id="campaign-topics-avoid"
+                  value={draft.topics_to_avoid}
+                  onChange={(event) => set("topics_to_avoid", event.target.value)}
+                  placeholder={t("form.topicsToAvoidPlaceholder")}
+                  className="mt-1.5 min-h-16"
                 />
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-[2fr_1fr]">

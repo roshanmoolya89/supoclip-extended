@@ -70,3 +70,106 @@ def test_platforms_are_validated_and_deduped():
     assert _validate_platforms(["youtube", "instagram", "youtube"]) == ["youtube", "instagram"]
     with pytest.raises(CampaignError):
         _validate_platforms(["facebook"])
+
+
+@pytest.mark.asyncio
+async def test_extract_rules_rejects_empty_brief():
+    from unittest.mock import AsyncMock
+    from src.services.campaign_service import CampaignService
+
+    service = CampaignService(AsyncMock())
+    with pytest.raises(CampaignError) as exc:
+        await service.extract_rules_from_brief("")
+    assert "Brief text cannot be empty" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_extract_rules_rejects_oversized_brief():
+    from unittest.mock import AsyncMock
+    from src.services.campaign_service import CampaignService
+
+    service = CampaignService(AsyncMock())
+    with pytest.raises(CampaignError) as exc:
+        await service.extract_rules_from_brief("a" * 50001)
+    assert "too long" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_extract_rules_parses_cleanly_with_mock_extractor():
+    from unittest.mock import AsyncMock
+    from src.services.campaign_service import (
+        CampaignService,
+        ExtractedCampaignRules,
+        ExtractedHashtagRules,
+        ExtractedPlatformOverride,
+    )
+
+    db = AsyncMock()
+    service = CampaignService(db)
+
+    mock_result = ExtractedCampaignRules(
+        name="MISFITZ × Clipping Collective",
+        description="Clipping campaign for approved MISFITZ creators",
+        platforms=["tiktok", "instagram", "youtube", "x"],
+        caption_structure="Hook -> talking point -> CTA",
+        title_rules="Short hook under 50 chars",
+        credits_line="Clip from {{mention.platform}}. Follow @antihero_studios",
+        mention_policy="Credit creator and Antihero Studios",
+        tone="High-energy gaming hype",
+        topics_to_avoid="No Brawl Stars logos, no personal gameplay",
+        hashtag_rules=ExtractedHashtagRules(
+            required=["ad", "MISFITZ"],
+            optional=["gaming"],
+            max_count=2,
+        ),
+        platform_overrides={
+            "tiktok": ExtractedPlatformOverride(
+                credits_line="Clip from {{mention.tiktok}}. Follow @antihero_studios",
+                hashtags=["ad", "MISFITZ"],
+            ),
+            "unknown_platform": ExtractedPlatformOverride(),
+        },
+    )
+
+    mock_extractor = AsyncMock(return_value=mock_result)
+    result = await service.extract_rules_from_brief("sample brief", extractor=mock_extractor)
+
+    assert result["name"] == "MISFITZ × Clipping Collective"
+    assert result["description"] == "Clipping campaign for approved MISFITZ creators"
+    # "x" is filtered out since supported providers are youtube, tiktok, instagram
+    assert set(result["platforms"]) == {"tiktok", "instagram", "youtube"}
+    assert result["rules"]["caption_structure"] == "Hook -> talking point -> CTA"
+    assert result["rules"]["topics_to_avoid"] == "No Brawl Stars logos, no personal gameplay"
+    assert result["rules"]["hashtag_rules"]["required"] == ["ad", "MISFITZ"]
+    assert result["rules"]["hashtag_rules"]["max_count"] == 2
+    # Only known platforms kept in platform_overrides
+    assert "tiktok" in result["platform_overrides"]
+    assert "unknown_platform" not in result["platform_overrides"]
+
+
+@pytest.mark.asyncio
+async def test_extract_rules_api_route(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from src.api.routes import campaigns
+    from src.database import get_db
+
+    monkeypatch.setattr("src.api.routes.campaigns._user_id", AsyncMock(return_value="user-1"))
+
+    mock_service = MagicMock()
+    mock_service.extract_rules_from_brief = AsyncMock(
+        return_value={"name": "Extracted Campaign", "platforms": ["youtube"], "rules": {}}
+    )
+    monkeypatch.setattr(campaigns, "_service", lambda db: mock_service)
+
+    app = FastAPI()
+    app.include_router(campaigns.router)
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        resp = await http.post("/campaigns/extract-rules", json={"text": "raw brief text"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["extracted"]["name"] == "Extracted Campaign"
+        mock_service.extract_rules_from_brief.assert_awaited_once_with("raw brief text")

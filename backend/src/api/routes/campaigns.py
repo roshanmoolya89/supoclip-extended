@@ -78,6 +78,19 @@ async def get_default_campaign(request: Request, db: AsyncSession = Depends(get_
     return {"campaign": default}
 
 
+@router.post("/extract-rules")
+async def extract_campaign_rules(request: Request, db: AsyncSession = Depends(get_db)):
+    """Extract structured campaign rules from raw brief text using AI."""
+    await _user_id(request, db)
+    body = await _json_body(request)
+    raw_text = body.get("text") or body.get("brief") or ""
+    try:
+        extracted = await _service(db).extract_rules_from_brief(raw_text)
+    except CampaignError as exc:
+        raise _http_error(exc)
+    return {"extracted": extracted}
+
+
 @router.get("/{campaign_id}")
 async def get_campaign(
     campaign_id: str, request: Request, db: AsyncSession = Depends(get_db)

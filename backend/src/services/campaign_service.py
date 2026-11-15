@@ -10,8 +10,9 @@ content is generated later (see the social content stage) and stored in
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..social.base import SUPPORTED_PROVIDERS
@@ -24,6 +25,94 @@ MAX_DESCRIPTION_LENGTH = 500
 MAX_RULES_TEXT_LENGTH = 2000
 MAX_HASHTAGS = 30
 MAX_PLATFORMS = len(SUPPORTED_PROVIDERS)
+
+
+# ---------------------------------------------------------------------------
+# Extraction Schemas & Prompts
+# ---------------------------------------------------------------------------
+class ExtractedHashtagRules(BaseModel):
+    required: List[str] = Field(
+        default_factory=list,
+        description="List of mandatory hashtags without '#' prefix (e.g. ['ad', 'MISFITZ'] or ['2BearsWeekly'])",
+    )
+    optional: List[str] = Field(
+        default_factory=list,
+        description="List of optional or recommended hashtags without '#' prefix",
+    )
+    max_count: Optional[int] = Field(
+        default=None,
+        description="Maximum number of hashtags allowed if stated (e.g. 2 or 3)",
+    )
+
+
+class ExtractedPlatformOverride(BaseModel):
+    caption_structure: Optional[str] = None
+    title_rules: Optional[str] = None
+    hashtags: Optional[List[str]] = None
+    credits_line: Optional[str] = None
+    mention_policy: Optional[str] = None
+
+
+class ExtractedCampaignRules(BaseModel):
+    name: str = Field(
+        description="A concise, recognizable name for this campaign (e.g. 'MISFITZ × Clipping Collective' or '2 Bears 1 Cave Ep. 347')"
+    )
+    description: str = Field(
+        default="",
+        description="Brief 1-2 sentence overview of what this campaign is for and its main goal",
+    )
+    platforms: List[str] = Field(
+        default_factory=lambda: ["youtube", "tiktok", "instagram"],
+        description="Allowed/target platforms mentioned in the brief among 'youtube', 'tiktok', 'instagram'",
+    )
+    caption_structure: str = Field(
+        default="",
+        description="Key copywriting blueprint for the caption (e.g. hook line, talking point, CTA, mention placement)",
+    )
+    title_rules: str = Field(
+        default="",
+        description="Title rules for platforms that use titles (like YouTube Shorts), e.g. character length, style, format",
+    )
+    credits_line: str = Field(
+        default="",
+        description="How creator or sponsor should be credited, using {{mention.platform}} or handles if specified",
+    )
+    mention_policy: str = Field(
+        default="",
+        description="Rules regarding mentions, tags, and creator handles (e.g. tag Antihero Studios and creator handle on screen)",
+    )
+    tone: str = Field(
+        default="",
+        description="The voice, mood, and tone (e.g. 'high-energy gaming hype', 'organic comedy meme page', 'positive streamer community')",
+    )
+    topics_to_avoid: str = Field(
+        default="",
+        description="Topics, words, or footage strictly forbidden by the brief (DO NOT CLIP, slurs, politics, brand disses, hate farming)",
+    )
+    hashtag_rules: ExtractedHashtagRules = Field(
+        default_factory=ExtractedHashtagRules,
+        description="Hashtags specified by the brief",
+    )
+    platform_overrides: Dict[str, ExtractedPlatformOverride] = Field(
+        default_factory=dict,
+        description="Platform-specific handle tags or caption overrides (keyed by 'youtube', 'tiktok', 'instagram')",
+    )
+
+
+CAMPAIGN_EXTRACT_SYSTEM_PROMPT = """You are an expert social media campaign strategist and copywriter.
+Analyze the provided clipping campaign brief or posting instructions (which may come from Discord, Whop, an agency doc, or an email).
+
+Your task:
+Extract the exact copywriting and publishing rules into a structured campaign configuration.
+
+Extraction Guidelines:
+1. Ignore operational noise: Do NOT include payout amounts, view bounty formulas, Whop verification steps, screen-recording rules, or bot-screening procedures in the rules or caption structures.
+2. Target platforms: Extract which platforms are allowed (match to 'youtube', 'tiktok', 'instagram').
+3. Caption structure: Synthesize the specific copy requirements (e.g., "Mention Lacy by name, 1-2 sentences, include CTA to check bio").
+4. Hashtags: Separate mandatory hashtags (without '#' prefix) from optional hashtags.
+5. Credits & Mentions: Identify how creators, sponsors, or studios must be credited. Where handles vary by platform (e.g., TikTok vs Instagram vs YouTube), place the specific tags into platform_overrides.
+6. Guardrails / Topics to avoid: Extract all "DO NOT POST" or "DO NOT CLIP" restrictions (e.g., no brand disses, no politics, no hate farming, no sponsor reads).
+7. Tone: Identify the intended style or voice (e.g., organic comedy, gaming commentary, hype)."""
 
 
 class CampaignError(Exception):
@@ -80,7 +169,7 @@ def _validate_rules(rules: Any) -> Dict[str, Any]:
         ):
             raise CampaignError(f"rules.hashtag_rules.max_count must be 1..{MAX_HASHTAGS}")
         rules = {**rules, "hashtag_rules": cleaned}
-    for key in ("caption_structure", "title_rules", "credits_line", "mention_policy", "tone"):
+    for key in ("caption_structure", "title_rules", "credits_line", "mention_policy", "tone", "topics_to_avoid"):
         value = rules.get(key)
         if value is not None and (not isinstance(value, str) or len(value) > MAX_RULES_TEXT_LENGTH):
             raise CampaignError(
@@ -251,3 +340,77 @@ class CampaignService:
         # Ownership check first so a foreign id cannot probe deletion.
         await self.get_campaign(user_id, campaign_id)
         return await CampaignRepository.delete_campaign(self.db, user_id, campaign_id)
+
+    async def extract_rules_from_brief(
+        self,
+        raw_brief: str,
+        extractor: Optional[Callable[[str], Any]] = None,
+    ) -> Dict[str, Any]:
+        """Parse raw campaign instructions into structured rules using AI."""
+        text = (raw_brief or "").strip()
+        if not text:
+            raise CampaignError("Brief text cannot be empty")
+        if len(text) > 50000:
+            raise CampaignError("Brief text is too long (maximum 50,000 characters)")
+
+        if extractor is not None:
+            data = await extractor(text)
+        else:
+            from ..workflows import llm
+
+            agent = llm.build_agent(
+                ExtractedCampaignRules, CAMPAIGN_EXTRACT_SYSTEM_PROMPT, structural=False
+            )
+            result = await llm.run(agent, f"Campaign Brief:\n\n{text}", timeout=60)
+            data = result.output
+
+        # Clean platforms
+        raw_platforms = getattr(data, "platforms", None) or []
+        valid_platforms = [p for p in raw_platforms if p in SUPPORTED_PROVIDERS]
+        if not valid_platforms:
+            valid_platforms = list(SUPPORTED_PROVIDERS)
+
+        # Clean platform overrides
+        overrides_dict: Dict[str, Any] = {}
+        raw_overrides = getattr(data, "platform_overrides", None) or {}
+        if isinstance(raw_overrides, dict):
+            for p, o in raw_overrides.items():
+                if p in SUPPORTED_PROVIDERS:
+                    if hasattr(o, "model_dump"):
+                        overrides_dict[p] = o.model_dump(exclude_none=True)
+                    elif isinstance(o, dict):
+                        overrides_dict[p] = o
+
+        hr = getattr(data, "hashtag_rules", None)
+        req_tags = getattr(hr, "required", None) if hr else []
+        opt_tags = getattr(hr, "optional", None) if hr else []
+        max_c = getattr(hr, "max_count", None) if hr else None
+
+        name_val = getattr(data, "name", "") or "Untitled Campaign"
+        desc_val = getattr(data, "description", "") or ""
+        struct_val = getattr(data, "caption_structure", "") or ""
+        title_val = getattr(data, "title_rules", "") or ""
+        credits_val = getattr(data, "credits_line", "") or ""
+        mention_val = getattr(data, "mention_policy", "") or ""
+        tone_val = getattr(data, "tone", "") or ""
+        avoid_val = getattr(data, "topics_to_avoid", "") or ""
+
+        return {
+            "name": str(name_val)[:MAX_NAME_LENGTH],
+            "description": str(desc_val)[:MAX_DESCRIPTION_LENGTH],
+            "platforms": valid_platforms,
+            "rules": {
+                "caption_structure": str(struct_val)[:MAX_RULES_TEXT_LENGTH],
+                "title_rules": str(title_val)[:MAX_RULES_TEXT_LENGTH],
+                "credits_line": str(credits_val)[:MAX_RULES_TEXT_LENGTH],
+                "mention_policy": str(mention_val)[:MAX_RULES_TEXT_LENGTH],
+                "tone": str(tone_val)[:MAX_RULES_TEXT_LENGTH],
+                "topics_to_avoid": str(avoid_val)[:MAX_RULES_TEXT_LENGTH],
+                "hashtag_rules": {
+                    "required": [str(t).lstrip("#").strip() for t in (req_tags or []) if str(t).strip()],
+                    "optional": [str(t).lstrip("#").strip() for t in (opt_tags or []) if str(t).strip()],
+                    "max_count": max_c if isinstance(max_c, int) and 0 < max_c <= MAX_HASHTAGS else None,
+                },
+            },
+            "platform_overrides": overrides_dict,
+        }
