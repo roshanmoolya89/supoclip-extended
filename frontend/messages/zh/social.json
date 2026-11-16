@@ -146,5 +146,12 @@
   "deselectAll": "取消全选",
   "selectedClips": "已选择 {count} 个切片",
   "publishAllButton": "发布所选 {count} 个切片",
-  "noAccountsSelected": "未选择任何账号。请在上方至少选择一个关联账号。"
+  "noAccountsSelected": "未选择任何账号。请在上方至少选择一个关联账号。",
+  "postCopy": "帖子文案和说明",
+  "copyPost": "复制文案和标签",
+  "copyHashtags": "复制标签",
+  "copiedPost": "文案和标签已复制到剪贴板",
+  "copiedHashtags": "标签已复制到剪贴板",
+  "noCaptionsYet": "此片段尚未生成文案。",
+  "captionSuccess": "文案生成成功。"
 }

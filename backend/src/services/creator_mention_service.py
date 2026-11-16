@@ -284,7 +284,7 @@ async def request_creator_mentions(db: AsyncSession, task_id: str, *, queue=None
     from ..workers.job_queue import DuplicateJobError, JobQueue
 
     task = await TaskRepository.get_task_by_id(db, task_id)
-    if not task or not task.get("campaign_id"):
+    if not task:
         return False
     if task.get("creator_mentions_status") == STATUS_COMPLETED:
         return False

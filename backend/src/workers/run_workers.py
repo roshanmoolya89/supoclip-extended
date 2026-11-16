@@ -19,6 +19,7 @@ import sys
 
 VIDEO_WORKER = "src.workers.tasks.WorkerSettings"
 CRON_WORKER = "src.workers.cron_worker.CronWorkerSettings"
+AI_WORKER = "src.workers.ai_worker.AIWorkerSettings"
 
 
 def embed_cron_worker(value: str | None = None) -> bool:
@@ -26,10 +27,17 @@ def embed_cron_worker(value: str | None = None) -> bool:
     return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
-def worker_settings(embed_cron: bool | None = None) -> list[str]:
+def embed_ai_worker(value: str | None = None) -> bool:
+    raw = os.getenv("EMBED_AI_WORKER", "1") if value is None else value
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def worker_settings(embed_cron: bool | None = None, embed_ai: bool | None = None) -> list[str]:
     settings = [VIDEO_WORKER]
     if embed_cron_worker() if embed_cron is None else embed_cron:
         settings.append(CRON_WORKER)
+    if embed_ai_worker() if embed_ai is None else embed_ai:
+        settings.append(AI_WORKER)
     return settings
 
 

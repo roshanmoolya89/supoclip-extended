@@ -18,7 +18,16 @@ under 600 characters. No hashtags, Markdown, surrounding quotes, or commentary.
 Return only the ready-to-edit caption, not subtitles or a transcript dump."""
 
 
-async def generate_social_caption(api_key: str, clip: dict, provider: str) -> str:
+class GeneratedCaption(str):
+    tokens: dict[str, int]
+
+    def __new__(cls, content: str, tokens: dict[str, int] | None = None):
+        instance = super().__new__(cls, content)
+        instance.tokens = tokens or {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        return instance
+
+
+async def generate_social_caption(api_key: str, clip: dict, provider: str) -> GeneratedCaption:
     model = AnthropicModel(CAPTION_MODEL, provider=AnthropicProvider(api_key=api_key))
     agent = Agent(
         model, output_type=str, system_prompt=CAPTION_PROMPT,
@@ -33,4 +42,17 @@ async def generate_social_caption(api_key: str, clip: dict, provider: str) -> st
     caption = result.output.strip()
     if not caption or len(caption) > 2200:
         raise ValueError("Invalid generated caption")
-    return caption
+    usage = getattr(result, "usage", None)
+    if callable(usage):
+        try:
+            usage = usage()
+        except Exception:
+            usage = None
+    in_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+    out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+    tokens = {
+        "input_tokens": in_tokens,
+        "output_tokens": out_tokens,
+        "total_tokens": in_tokens + out_tokens,
+    }
+    return GeneratedCaption(caption, tokens)

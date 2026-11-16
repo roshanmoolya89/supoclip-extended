@@ -146,5 +146,12 @@
   "deselectAll": "Auswahl aufheben",
   "selectedClips": "{count} Clip(s) ausgewählt",
   "publishAllButton": "{count} ausgewählte veröffentlichen",
-  "noAccountsSelected": "Keine Konten ausgewählt. Wähle oben mindestens ein verbundenes Konto aus."
+  "noAccountsSelected": "Keine Konten ausgewählt. Wähle oben mindestens ein verbundenes Konto aus.",
+  "postCopy": "Beitragstext & Bildunterschriften",
+  "copyPost": "Unterschrift & Hashtags kopieren",
+  "copyHashtags": "Hashtags kopieren",
+  "copiedPost": "Unterschrift & Hashtags in die Zwischenablage kopiert",
+  "copiedHashtags": "Hashtags in die Zwischenablage kopiert",
+  "noCaptionsYet": "Noch keine Bildunterschriften für diesen Clip erstellt.",
+  "captionSuccess": "Bildunterschriften erfolgreich erstellt."
 }

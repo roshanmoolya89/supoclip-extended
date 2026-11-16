@@ -428,38 +428,44 @@ class SocialService:
         if not clip or clip.get("task_id") != task_id:
             raise SocialNotFound("Clip not found")
         if provider not in SUPPORTED_PROVIDERS:
-            raise SocialValidationError("Unsupported social platform")
+            from .social_content.platforms import is_valid_platform
+            if not is_valid_platform(provider):
+                raise SocialValidationError("Unsupported social platform")
         if not (clip.get("text") or "").strip():
             raise SocialValidationError("This clip has no transcript to draft a caption from.")
 
-        if task.get("campaign_id"):
-            from .social_content.generation import SocialContentGenerationService
-            try:
-                content = await SocialContentGenerationService(self.db).generate_for_clip(
-                    user_id, task_id=task_id, clip_id=clip_id, provider=provider
-                )
-                return {
-                    "caption": content.get("caption") or "",
-                    "title": content.get("title"),
-                    "hashtags": content.get("hashtags") or [],
-                }
-            except Exception as exc:
-                logger.warning("Campaign-aware caption generation failed (%s)", type(exc).__name__)
+        from .social_content.generation import SocialContentGenerationService
+        try:
+            content = await SocialContentGenerationService(self.db).generate_for_clip(
+                user_id, task_id=task_id, clip_id=clip_id, provider=provider
+            )
+            res = {
+                "caption": content.get("caption") or "",
+                "title": content.get("title"),
+                "hashtags": content.get("hashtags") or [],
+            }
+            if content.get("tokens"):
+                res["tokens"] = content["tokens"]
+            return res
+        except Exception as exc:
+            logger.warning("Social content generation failed (%s)", type(exc).__name__)
+            if not self.config.anthropic_api_key:
                 raise SocialProviderUnavailable(
                     "Couldn't generate a caption. Try again or write your own."
                 ) from exc
-
-        if not self.config.anthropic_api_key:
-            raise SocialProviderUnavailable("Caption generation requires ANTHROPIC_API_KEY on the server.")
-        try:
-            from .social_caption_service import generate_social_caption
-            caption = await generate_social_caption(self.config.anthropic_api_key, clip, provider)
-        except Exception as exc:
-            logger.warning("Social caption generation failed (%s)", type(exc).__name__)
-            raise SocialProviderUnavailable(
-                "Couldn't generate a caption. Try again or write your own."
-            ) from exc
-        return {"caption": caption}
+            try:
+                from .social_caption_service import generate_social_caption
+                caption = await generate_social_caption(self.config.anthropic_api_key, clip, provider)
+            except Exception as inner_exc:
+                raise SocialProviderUnavailable(
+                    "Couldn't generate a caption. Try again or write your own."
+                ) from inner_exc
+            res = {"caption": str(caption)}
+            tokens = getattr(caption, "tokens", None)
+            if tokens:
+                res["tokens"] = tokens
+            return res
+        return res
 
     async def create_post(
         self,

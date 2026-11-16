@@ -146,5 +146,12 @@
   "deselectAll": "Deseleccionar todo",
   "selectedClips": "{count} clip(s) seleccionado(s)",
   "publishAllButton": "Publicar {count} seleccionado(s)",
-  "noAccountsSelected": "No hay cuentas seleccionadas. Elige al menos una cuenta conectada arriba."
+  "noAccountsSelected": "No hay cuentas seleccionadas. Elige al menos una cuenta conectada arriba.",
+  "postCopy": "Texto de publicación y subtítulos",
+  "copyPost": "Copiar subtítulo y hashtags",
+  "copyHashtags": "Copiar hashtags",
+  "copiedPost": "Subtítulo y hashtags copiados al portapapeles",
+  "copiedHashtags": "Hashtags copiados al portapapeles",
+  "noCaptionsYet": "Aún no se han generado subtítulos para este clip.",
+  "captionSuccess": "Subtítulos generados con éxito."
 }

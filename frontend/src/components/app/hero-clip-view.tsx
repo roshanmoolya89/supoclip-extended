@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, Scissors } from "lucide-react";
 import { sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
+import { ClipSocialCopy } from "@/components/app/clip-social-copy";
 import { Button } from "@/components/ui/button";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
@@ -151,6 +152,12 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
           )}
           {actions}
         </div>
+
+        {taskId && (
+          <div className="mt-6">
+            <ClipSocialCopy taskId={taskId} clipId={clip.id} />
+          </div>
+        )}
 
         {moments.length > 0 && (
           <div className="mt-8">

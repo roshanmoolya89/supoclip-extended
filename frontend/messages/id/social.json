@@ -146,5 +146,12 @@
   "deselectAll": "Batalkan semua pilihan",
   "selectedClips": "{count} klip dipilih",
   "publishAllButton": "Publikasikan {count} yang dipilih",
-  "noAccountsSelected": "Belum ada akun yang dipilih. Pilih setidaknya satu akun terhubung di atas."
+  "noAccountsSelected": "Belum ada akun yang dipilih. Pilih setidaknya satu akun terhubung di atas.",
+  "postCopy": "Teks posting & takarir",
+  "copyPost": "Salin takarir & tagar",
+  "copyHashtags": "Salin tagar",
+  "copiedPost": "Takarir & tagar disalin ke papan klip",
+  "copiedHashtags": "Tagar disalin ke papan klip",
+  "noCaptionsYet": "Belum ada takarir yang dibuat untuk klip ini.",
+  "captionSuccess": "Takarir berhasil dibuat."
 }

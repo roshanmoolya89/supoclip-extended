@@ -146,5 +146,12 @@
   "deselectAll": "Desmarcar tudo",
   "selectedClips": "{count} clipe(s) selecionado(s)",
   "publishAllButton": "Publicar {count} selecionado(s)",
-  "noAccountsSelected": "Nenhuma conta selecionada. Escolha pelo menos uma conta conectada acima."
+  "noAccountsSelected": "Nenhuma conta selecionada. Escolha pelo menos uma conta conectada acima.",
+  "postCopy": "Texto do post e legendas",
+  "copyPost": "Copiar legenda e hashtags",
+  "copyHashtags": "Copiar hashtags",
+  "copiedPost": "Legenda e hashtags copiadas para a área de transferência",
+  "copiedHashtags": "Hashtags copiadas para a área de transferência",
+  "noCaptionsYet": "Nenhuma legenda gerada ainda para este clipe.",
+  "captionSuccess": "Legendas geradas com sucesso."
 }

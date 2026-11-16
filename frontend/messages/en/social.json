@@ -146,5 +146,12 @@
   "deselectAll": "Deselect all",
   "selectedClips": "{count} clip(s) selected",
   "publishAllButton": "Publish {count} selected",
-  "noAccountsSelected": "No accounts selected. Choose at least one connected account above."
+  "noAccountsSelected": "No accounts selected. Choose at least one connected account above.",
+  "postCopy": "Post copy & captions",
+  "copyPost": "Copy caption & hashtags",
+  "copyHashtags": "Copy hashtags",
+  "copiedPost": "Caption and hashtags copied to clipboard",
+  "copiedHashtags": "Hashtags copied to clipboard",
+  "noCaptionsYet": "No social captions generated yet for this clip.",
+  "captionSuccess": "Captions generated successfully."
 }
