@@ -179,6 +179,42 @@ async def test_deleting_the_task_does_not_free_its_key(
 
 
 @pytest.mark.asyncio
+async def test_a_different_campaign_is_a_different_request(
+    client, app, auth_headers, db_session, tmp_path, monkeypatch,
+):
+    """The campaign shapes the task, so it belongs in the request fingerprint."""
+    await create_user(db_session, user_id="user-1")
+    url = await _uploaded_source(client, app, auth_headers, tmp_path, monkeypatch)
+    await db_session.execute(text("""
+        INSERT INTO campaigns (id, user_id, name, rules, platform_overrides, platforms)
+        VALUES ('campaign-1', 'user-1', 'Talk show', '{}'::jsonb, '{}'::jsonb, ARRAY[]::text[])
+    """))
+    await db_session.commit()
+    body = {"source": {"url": url}, "campaign_id": "campaign-1"}
+
+    first = await _create(client, auth_headers, {"source": {"url": url}}, "campaign-key-1")
+    assert first.status_code == 200, first.text
+
+    # A reused key with a different campaign is rejected, not silently replayed.
+    conflict = await _create(client, auth_headers, body, "campaign-key-1")
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+    # The upload is still inside the short dedupe window, but the campaign makes
+    # it a different job: the retry becomes its own task instead of the first.
+    await db_session.execute(text("""
+        UPDATE tasks SET status = 'completed', completed_at = NOW() - INTERVAL '1 minute'
+        WHERE id = :id
+    """), {"id": first.json()["task_id"]})
+    await db_session.commit()
+
+    second = await _create(client, auth_headers, body, "campaign-key-2")
+    assert second.status_code == 200, second.text
+    assert second.json()["task_id"] != first.json()["task_id"]
+    assert await _task_count(db_session, "user-1") == 2
+
+
+@pytest.mark.asyncio
 async def test_keyed_link_requests_replay_too(client, app, auth_headers, db_session, monkeypatch):
     await create_user(db_session, user_id="user-1")
 
