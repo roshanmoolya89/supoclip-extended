@@ -13,10 +13,13 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { PROVIDER_LABELS, type SocialProviderId } from "@/lib/social";
+import { SocialProviderIcon } from "@/components/social-provider-icon";
 import {
   CAMPAIGN_PLATFORMS,
   formatHashtagList,
+  getCampaignPlatformLabel,
+  isValidCampaignPlatformSlug,
+  normalizeCampaignPlatform,
   parseHashtagInput,
   type Campaign,
   type CampaignPayload,
@@ -29,6 +32,17 @@ type Draft = {
   description: string;
   is_default: boolean;
   platforms: string[];
+  // Video Rules
+  output_format: string;
+  clip_length: string;
+  video_instructions: string;
+  creator_overlay: string;
+  // Subtitle Rules
+  caption_template: string;
+  font_family: string;
+  font_size: string;
+  font_color: string;
+  // Social Copy Rules
   caption_structure: string;
   title_rules: string;
   credits_line: string;
@@ -40,14 +54,20 @@ type Draft = {
   overrides: Record<string, { caption_structure: string; hashtags: string }>;
 };
 
-const OVERRIDE_PLATFORMS: Array<SocialProviderId> = ["youtube", "instagram"];
-
 function emptyDraft(): Draft {
   return {
     name: "",
     description: "",
     is_default: false,
     platforms: [],
+    output_format: "",
+    clip_length: "",
+    video_instructions: "",
+    creator_overlay: "",
+    caption_template: "",
+    font_family: "",
+    font_size: "",
+    font_color: "",
     caption_structure: "",
     title_rules: "",
     credits_line: "",
@@ -57,7 +77,7 @@ function emptyDraft(): Draft {
     required_hashtags: "",
     max_hashtags: "",
     overrides: Object.fromEntries(
-      OVERRIDE_PLATFORMS.map((provider) => [provider, { caption_structure: "", hashtags: "" }]),
+      CAMPAIGN_PLATFORMS.map((provider) => [provider, { caption_structure: "", hashtags: "" }]),
     ),
   };
 }
@@ -65,11 +85,29 @@ function emptyDraft(): Draft {
 function campaignToDraft(campaign: Campaign): Draft {
   const rules = campaign.rules ?? {};
   const hashtagRules = rules.hashtag_rules ?? {};
+  const videoRules = rules.video_rules ?? {};
+  const subtitleRules = rules.subtitle_rules ?? {};
+  const allOverrideKeys = Array.from(
+    new Set([
+      ...CAMPAIGN_PLATFORMS,
+      ...(campaign.platforms ?? []),
+      ...Object.keys(campaign.platform_overrides ?? {}),
+    ]),
+  );
+
   return {
     name: campaign.name,
     description: campaign.description ?? "",
     is_default: campaign.is_default,
     platforms: campaign.platforms ?? [],
+    output_format: videoRules.output_format ?? "",
+    clip_length: videoRules.clip_length ?? "",
+    video_instructions: videoRules.instructions ?? "",
+    creator_overlay: videoRules.creator_overlay ?? "",
+    caption_template: subtitleRules.caption_template ?? "",
+    font_family: subtitleRules.font_family ?? "",
+    font_size: subtitleRules.font_size ? String(subtitleRules.font_size) : "",
+    font_color: subtitleRules.font_color ?? "",
     caption_structure: rules.caption_structure ?? "",
     title_rules: rules.title_rules ?? "",
     credits_line: rules.credits_line ?? "",
@@ -79,7 +117,7 @@ function campaignToDraft(campaign: Campaign): Draft {
     required_hashtags: formatHashtagList(hashtagRules.required),
     max_hashtags: hashtagRules.max_count ? String(hashtagRules.max_count) : "",
     overrides: Object.fromEntries(
-      OVERRIDE_PLATFORMS.map((provider) => {
+      allOverrideKeys.map((provider) => {
         const override = campaign.platform_overrides?.[provider] ?? {};
         return [
           provider,
@@ -101,8 +139,7 @@ function draftToPayload(draft: Draft): CampaignPayload {
   if (Number.isFinite(maxCount) && maxCount > 0) hashtagRules.max_count = maxCount;
 
   const platform_overrides: Record<string, { caption_structure?: string; hashtags?: string[] }> = {};
-  for (const provider of OVERRIDE_PLATFORMS) {
-    const override = draft.overrides[provider];
+  for (const [provider, override] of Object.entries(draft.overrides)) {
     if (!override) continue;
     const hashtags = parseHashtagInput(override.hashtags);
     if (override.caption_structure.trim() || hashtags.length > 0) {
@@ -114,6 +151,21 @@ function draftToPayload(draft: Draft): CampaignPayload {
   }
 
   const rules: Record<string, unknown> = {};
+  const videoRules: Record<string, unknown> = {};
+  if (draft.output_format.trim()) videoRules.output_format = draft.output_format.trim();
+  if (draft.clip_length.trim()) videoRules.clip_length = draft.clip_length.trim();
+  if (draft.video_instructions.trim()) videoRules.instructions = draft.video_instructions.trim();
+  if (draft.creator_overlay.trim()) videoRules.creator_overlay = draft.creator_overlay.trim();
+  if (Object.keys(videoRules).length > 0) rules.video_rules = videoRules;
+
+  const subtitleRules: Record<string, unknown> = {};
+  if (draft.caption_template.trim()) subtitleRules.caption_template = draft.caption_template.trim();
+  if (draft.font_family.trim()) subtitleRules.font_family = draft.font_family.trim();
+  const fontSizeNum = Number.parseInt(draft.font_size, 10);
+  if (Number.isFinite(fontSizeNum) && fontSizeNum > 0) subtitleRules.font_size = fontSizeNum;
+  if (draft.font_color.trim()) subtitleRules.font_color = draft.font_color.trim();
+  if (Object.keys(subtitleRules).length > 0) rules.subtitle_rules = subtitleRules;
+
   if (draft.caption_structure.trim()) rules.caption_structure = draft.caption_structure.trim();
   if (draft.title_rules.trim()) rules.title_rules = draft.title_rules.trim();
   if (draft.credits_line.trim()) rules.credits_line = draft.credits_line.trim();
@@ -142,6 +194,7 @@ export default function CampaignsSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [briefText, setBriefText] = useState("");
   const [isExtracting, setIsExtracting] = useState(false);
+  const [customPlatformInput, setCustomPlatformInput] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -165,6 +218,7 @@ export default function CampaignsSettingsPage() {
     setDraft(emptyDraft());
     setBriefText("");
     setIsExtracting(false);
+    setCustomPlatformInput("");
     setEditingId("new");
   };
 
@@ -172,7 +226,28 @@ export default function CampaignsSettingsPage() {
     setDraft(campaignToDraft(campaign));
     setBriefText("");
     setIsExtracting(false);
+    setCustomPlatformInput("");
     setEditingId(campaign.id);
+  };
+
+  const handleAddCustomPlatform = () => {
+    const normalized = normalizeCampaignPlatform(customPlatformInput.trim());
+    if (!normalized) return;
+    if (!isValidCampaignPlatformSlug(normalized)) {
+      toast.error("Platform slug must be 1-20 lowercase alphanumeric characters, dashes, or underscores.");
+      return;
+    }
+    if (!draft.platforms.includes(normalized)) {
+      setDraft((prev) => ({
+        ...prev,
+        platforms: [...prev.platforms, normalized],
+        overrides: {
+          ...prev.overrides,
+          [normalized]: prev.overrides[normalized] ?? { caption_structure: "", hashtags: "" },
+        },
+      }));
+    }
+    setCustomPlatformInput("");
   };
 
   const handleExtractBrief = async () => {
@@ -194,11 +269,20 @@ export default function CampaignsSettingsPage() {
       if (ext) {
         const extRules = ext.rules || {};
         const extHash = extRules.hashtag_rules || {};
+        const extVideo = extRules.video_rules || {};
+        const extSub = extRules.subtitle_rules || {};
         const extOverrides = ext.platform_overrides || {};
 
         setDraft((prev) => {
           const nextOverrides = { ...prev.overrides };
-          for (const prov of OVERRIDE_PLATFORMS) {
+          const allExtKeys = Array.from(
+            new Set([
+              ...Object.keys(nextOverrides),
+              ...Object.keys(extOverrides),
+              ...(Array.isArray(ext.platforms) ? ext.platforms : []),
+            ]),
+          );
+          for (const prov of allExtKeys) {
             if (extOverrides[prov]) {
               nextOverrides[prov] = {
                 caption_structure:
@@ -207,6 +291,8 @@ export default function CampaignsSettingsPage() {
                   ? formatHashtagList(extOverrides[prov].hashtags)
                   : nextOverrides[prov]?.hashtags ?? "",
               };
+            } else if (!nextOverrides[prov]) {
+              nextOverrides[prov] = { caption_structure: "", hashtags: "" };
             }
           }
           return {
@@ -217,6 +303,14 @@ export default function CampaignsSettingsPage() {
               Array.isArray(ext.platforms) && ext.platforms.length > 0
                 ? ext.platforms
                 : prev.platforms,
+            output_format: extVideo.output_format ?? prev.output_format,
+            clip_length: extVideo.clip_length ?? prev.clip_length,
+            video_instructions: extVideo.instructions ?? prev.video_instructions,
+            creator_overlay: extVideo.creator_overlay ?? prev.creator_overlay,
+            caption_template: extSub.caption_template ?? prev.caption_template,
+            font_family: extSub.font_family ?? prev.font_family,
+            font_size: extSub.font_size ? String(extSub.font_size) : prev.font_size,
+            font_color: extSub.font_color ?? prev.font_color,
             caption_structure: extRules.caption_structure ?? prev.caption_structure,
             title_rules: extRules.title_rules ?? prev.title_rules,
             credits_line: extRules.credits_line ?? prev.credits_line,
@@ -325,8 +419,9 @@ export default function CampaignsSettingsPage() {
                 ) : null}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {campaign.platforms.map((platform) => (
-                    <Badge key={platform} variant="outline">
-                      {PROVIDER_LABELS[platform as SocialProviderId] ?? platform}
+                    <Badge key={platform} variant="outline" className="flex items-center gap-1.5">
+                      <SocialProviderIcon provider={platform} aria-hidden="true" className="size-3" />
+                      <span>{getCampaignPlatformLabel(platform)}</span>
                     </Badge>
                   ))}
                 </div>
@@ -441,7 +536,7 @@ export default function CampaignsSettingsPage() {
             <p className={SECTION_HEADING}>{t("form.platformsLabel")}</p>
             <div className="flex flex-wrap gap-4">
               {CAMPAIGN_PLATFORMS.map((platform) => (
-                <label key={platform} className="flex items-center gap-2 text-sm">
+                <label key={platform} className="flex cursor-pointer items-center gap-2 text-sm">
                   <Checkbox
                     checked={draft.platforms.includes(platform)}
                     onCheckedChange={(checked) =>
@@ -453,11 +548,164 @@ export default function CampaignsSettingsPage() {
                       )
                     }
                   />
-                  {PROVIDER_LABELS[platform as SocialProviderId] ?? platform}
+                  <SocialProviderIcon provider={platform} aria-hidden="true" className="size-4 shrink-0" />
+                  <span>{getCampaignPlatformLabel(platform)}</span>
                 </label>
               ))}
             </div>
+
+            {draft.platforms.filter((p) => !CAMPAIGN_PLATFORMS.includes(p as typeof CAMPAIGN_PLATFORMS[number])).length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {draft.platforms
+                  .filter((p) => !CAMPAIGN_PLATFORMS.includes(p as typeof CAMPAIGN_PLATFORMS[number]))
+                  .map((custom) => (
+                    <Badge key={custom} variant="secondary" className="gap-1.5 px-2.5 py-1">
+                      <SocialProviderIcon provider={custom} aria-hidden="true" className="size-3.5" />
+                      <span>{custom}</span>
+                      <button
+                        type="button"
+                        className="ml-1 text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          set(
+                            "platforms",
+                            draft.platforms.filter((p) => p !== custom),
+                          )
+                        }
+                        aria-label={`Remove ${custom}`}
+                      >
+                        ×
+                      </button>
+                    </Badge>
+                  ))}
+              </div>
+            )}
+
+            <div className="mt-3 flex max-w-sm items-center gap-2">
+              <Input
+                value={customPlatformInput}
+                onChange={(event) => setCustomPlatformInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    handleAddCustomPlatform();
+                  }
+                }}
+                placeholder={t("form.customPlatformPlaceholder")}
+                className="h-8 text-sm"
+                maxLength={20}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1 text-xs"
+                onClick={handleAddCustomPlatform}
+                disabled={!customPlatformInput.trim()}
+              >
+                <Plus className="size-3.5" />
+                {t("form.addPlatform")}
+              </Button>
+            </div>
+
             <p className="mt-1.5 text-xs text-muted-foreground">{t("form.platformsHint")}</p>
+          </section>
+
+          <section>
+            <p className={SECTION_HEADING}>{t("form.videoRulesTitle")}</p>
+            <p className="mb-4 text-xs text-muted-foreground">{t("form.videoRulesHint")}</p>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="campaign-output-format">{t("form.outputFormatLabel")}</Label>
+                  <select
+                    id="campaign-output-format"
+                    value={draft.output_format}
+                    onChange={(event) => set("output_format", event.target.value)}
+                    className="mt-1.5 flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <option value="">Default (Vertical 9:16)</option>
+                    <option value="vertical">Vertical (9:16 Crop)</option>
+                    <option value="vertical_fit">Vertical Fit (Layout B / Fit)</option>
+                    <option value="vertical_pan">Vertical Pan</option>
+                    <option value="vertical_split">Vertical Split</option>
+                    <option value="original">Original Aspect Ratio</option>
+                  </select>
+                </div>
+                <div>
+                  <Label htmlFor="campaign-clip-length">{t("form.clipLengthLabel")}</Label>
+                  <select
+                    id="campaign-clip-length"
+                    value={draft.clip_length}
+                    onChange={(event) => set("clip_length", event.target.value)}
+                    className="mt-1.5 flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <option value="">Default (Auto)</option>
+                    <option value="auto">Auto</option>
+                    <option value="campaign">Campaign preset (15–40s)</option>
+                    <option value="less_than_30">&lt; 30 seconds</option>
+                    <option value="30_to_60">30–60 seconds</option>
+                    <option value="60_to_90">60–90 seconds</option>
+                    <option value="90_to_3m">90s–3 minutes</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="campaign-video-instructions">{t("form.videoInstructionsLabel")}</Label>
+                <Textarea
+                  id="campaign-video-instructions"
+                  value={draft.video_instructions}
+                  onChange={(event) => set("video_instructions", event.target.value)}
+                  placeholder={t("form.videoInstructionsPlaceholder")}
+                  className="mt-1.5 min-h-20"
+                />
+              </div>
+              <div>
+                <Label htmlFor="campaign-creator-overlay">{t("form.creatorOverlayLabel")}</Label>
+                <Input
+                  id="campaign-creator-overlay"
+                  value={draft.creator_overlay}
+                  onChange={(event) => set("creator_overlay", event.target.value)}
+                  placeholder={t("form.creatorOverlayPlaceholder")}
+                  className="mt-1.5"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <p className={SECTION_HEADING}>{t("form.subtitlesTitle")}</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <Label htmlFor="campaign-caption-template">{t("form.captionTemplateLabel")}</Label>
+                <Input
+                  id="campaign-caption-template"
+                  value={draft.caption_template}
+                  onChange={(event) => set("caption_template", event.target.value)}
+                  placeholder={t("form.captionTemplatePlaceholder")}
+                  className="mt-1.5"
+                />
+              </div>
+              <div>
+                <Label htmlFor="campaign-font-family">{t("form.fontFamilyLabel")}</Label>
+                <Input
+                  id="campaign-font-family"
+                  value={draft.font_family}
+                  onChange={(event) => set("font_family", event.target.value)}
+                  placeholder="e.g. Montserrat"
+                  className="mt-1.5"
+                />
+              </div>
+              <div>
+                <Label htmlFor="campaign-font-color">{t("form.fontColorLabel")}</Label>
+                <Input
+                  id="campaign-font-color"
+                  value={draft.font_color}
+                  onChange={(event) => set("font_color", event.target.value)}
+                  placeholder="e.g. #FFDD00"
+                  className="mt-1.5"
+                />
+              </div>
+            </div>
           </section>
 
           <section>
@@ -488,7 +736,7 @@ export default function CampaignsSettingsPage() {
                   id="campaign-credits"
                   value={draft.credits_line}
                   onChange={(event) => set("credits_line", event.target.value)}
-                  placeholder={t("form.creditsPlaceholder")}
+                  placeholder={t("form.creditsPlaceholder", { creator: "{creator}" })}
                   className="mt-1.5"
                 />
               </div>
@@ -553,9 +801,18 @@ export default function CampaignsSettingsPage() {
             <p className={SECTION_HEADING}>{t("form.overridesTitle")}</p>
             <p className="-mt-2 mb-3 text-xs text-muted-foreground">{t("form.overridesHint")}</p>
             <div className="space-y-4">
-              {OVERRIDE_PLATFORMS.map((provider) => (
+              {Array.from(
+                new Set([
+                  ...CAMPAIGN_PLATFORMS,
+                  ...draft.platforms,
+                  ...Object.keys(draft.overrides),
+                ]),
+              ).map((provider) => (
                 <div key={provider} className="rounded-lg border p-4">
-                  <p className="text-sm font-medium">{PROVIDER_LABELS[provider]}</p>
+                  <div className="flex items-center gap-2">
+                    <SocialProviderIcon provider={provider} aria-hidden="true" className="size-4" />
+                    <p className="text-sm font-medium">{getCampaignPlatformLabel(provider)}</p>
+                  </div>
                   <div className="mt-3 space-y-3">
                     <div>
                       <Label htmlFor={`${provider}-caption`}>{t("form.overrideCaptionLabel")}</Label>
@@ -566,8 +823,8 @@ export default function CampaignsSettingsPage() {
                           set("overrides", {
                             ...draft.overrides,
                             [provider]: {
-                              ...draft.overrides[provider],
                               caption_structure: event.target.value,
+                              hashtags: draft.overrides[provider]?.hashtags ?? "",
                             },
                           })
                         }
@@ -583,7 +840,7 @@ export default function CampaignsSettingsPage() {
                           set("overrides", {
                             ...draft.overrides,
                             [provider]: {
-                              ...draft.overrides[provider],
+                              caption_structure: draft.overrides[provider]?.caption_structure ?? "",
                               hashtags: event.target.value,
                             },
                           })

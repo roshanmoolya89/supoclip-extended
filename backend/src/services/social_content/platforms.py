@@ -24,13 +24,36 @@ from ...social.youtube import (
     TITLE_MAX_LENGTH as YOUTUBE_TITLE_MAX,
 )
 
-PLACEHOLDER_RE = re.compile(r"\{\{\s*mention\.([a-z]+)\s*\}\}")
+PLACEHOLDER_RE = re.compile(r"\{\{\s*mention\.([a-z0-9_-]+)\s*\}\}")
 _HASHTAG_JUNK_RE = re.compile(r"[^\w]", re.UNICODE)
 # Profile URLs people paste or read out, e.g. instagram.com/roshan_89 or youtube.com/@roshan.
 _PROFILE_URL_RE = re.compile(
-    r"^(?:https?://)?(?:www\.|m\.)?(?:instagram\.com|youtube\.com|tiktok\.com)/@?",
+    r"^(?:https?://)?(?:www\.|m\.)?(?:instagram\.com|youtube\.com|tiktok\.com|x\.com|twitter\.com|linkedin\.com/in|threads\.net|facebook\.com)/@?",
     re.IGNORECASE,
 )
+
+BUILTIN_CAMPAIGN_PLATFORMS = (
+    "youtube",
+    "tiktok",
+    "instagram",
+    "x",
+    "linkedin",
+    "threads",
+    "facebook",
+)
+PLATFORM_SLUG_RE = re.compile(r"^[a-z0-9_-]{1,20}$")
+
+
+def normalize_platform_name(name: str) -> str:
+    cleaned = (name or "").strip().lower()
+    if cleaned in ("twitter", "twitter/x", "x/twitter"):
+        return "x"
+    return cleaned
+
+
+def is_valid_platform(platform: str) -> bool:
+    norm = normalize_platform_name(platform)
+    return bool(norm in BUILTIN_CAMPAIGN_PLATFORMS or PLATFORM_SLUG_RE.match(norm))
 
 
 @dataclass(frozen=True)
@@ -75,23 +98,68 @@ INSTAGRAM = PlatformSpec(
     handle_re=re.compile(r"^(?!\.)(?!.*\.\.)(?!.*\.$)[A-Za-z0-9._]{1,30}$"),
 )
 
+TIKTOK = PlatformSpec(
+    provider="tiktok",
+    caption_max=TIKTOK_CAPTION_MAX,
+    hashtag_max=30,
+    handle_re=re.compile(r"^(?!.*\.$)[A-Za-z0-9._]{2,24}$"),
+)
+
+X_TWITTER = PlatformSpec(
+    provider="x",
+    caption_max=280,
+    hashtag_max=5,
+    handle_re=re.compile(r"^[A-Za-z0-9_]{1,15}$"),
+)
+
+LINKEDIN = PlatformSpec(
+    provider="linkedin",
+    caption_max=3000,
+    hashtag_max=5,
+    handle_re=re.compile(r"^[A-Za-z0-9\-]{3,100}$"),
+)
+
+THREADS = PlatformSpec(
+    provider="threads",
+    caption_max=500,
+    hashtag_max=10,
+    handle_re=re.compile(r"^(?!\.)(?!.*\.\.)(?!.*\.$)[A-Za-z0-9._]{1,30}$"),
+)
+
+FACEBOOK = PlatformSpec(
+    provider="facebook",
+    caption_max=63206,
+    title_max=255,
+    hashtag_max=30,
+    handle_re=re.compile(r"^[A-Za-z0-9.]{5,50}$"),
+)
+
 GENERIC = PlatformSpec(provider="generic", caption_max=TIKTOK_CAPTION_MAX, dedicated=False)
 
-_TIKTOK_HANDLE_RE = re.compile(r"^(?!.*\.$)[A-Za-z0-9._]{2,24}$")
+_TIKTOK_HANDLE_RE = TIKTOK.handle_re
 
-_SPECS: Dict[str, PlatformSpec] = {"youtube": YOUTUBE, "instagram": INSTAGRAM}
+_SPECS: Dict[str, PlatformSpec] = {
+    "youtube": YOUTUBE,
+    "instagram": INSTAGRAM,
+    "tiktok": TIKTOK,
+    "x": X_TWITTER,
+    "twitter": X_TWITTER,
+    "linkedin": LINKEDIN,
+    "threads": THREADS,
+    "facebook": FACEBOOK,
+}
 
 
 def get_platform(provider: str) -> PlatformSpec:
     """The dedicated spec, or the generic one carrying the provider's name."""
-    spec = _SPECS.get(provider)
+    norm = normalize_platform_name(provider)
+    spec = _SPECS.get(norm)
     if spec is not None:
         return spec
-    handle_re = _TIKTOK_HANDLE_RE if provider == "tiktok" else None
     return PlatformSpec(
-        provider=provider,
+        provider=norm,
         caption_max=GENERIC.caption_max,
-        handle_re=handle_re,
+        handle_re=None,
         dedicated=False,
     )
 

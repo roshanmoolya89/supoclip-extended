@@ -50,26 +50,39 @@ def test_rules_reject_non_text_fields():
         _validate_rules({"tone": 42})
 
 
-def test_platform_overrides_only_accept_known_platforms():
+def test_platform_overrides_accept_expanded_and_custom_platforms():
     overrides = _validate_platform_overrides(
         {
             "youtube": {"caption_structure": "shorter hook", "hashtags": ["#a", "#A"]},
+            "x": {"caption_structure": "280 char punchy tweet"},
+            "twitter": {"caption_structure": "alias for x"},
+            "linkedin": {"title_rules": "Professional post"},
+            "newsletter": {"caption_structure": "Longform recap"},
             "instagram": None,
         }
     )
     assert overrides["youtube"]["hashtags"] == ["a"]
+    assert overrides["x"]["caption_structure"] == "alias for x"  # normalized twitter to x
+    assert overrides["linkedin"]["title_rules"] == "Professional post"
+    assert overrides["newsletter"]["caption_structure"] == "Longform recap"
     assert "instagram" not in overrides
 
 
-def test_platform_overrides_reject_unknown_platform():
+def test_platform_overrides_reject_invalid_platform_slug():
     with pytest.raises(CampaignError):
-        _validate_platform_overrides({"myspace": {"hashtags": ["#a"]}})
+        _validate_platform_overrides({"invalid name with spaces!": {"hashtags": ["#a"]}})
+    with pytest.raises(CampaignError):
+        _validate_platform_overrides({"oversized_platform_slug_longer_than_20_chars": {"hashtags": ["#a"]}})
 
 
 def test_platforms_are_validated_and_deduped():
-    assert _validate_platforms(["youtube", "instagram", "youtube"]) == ["youtube", "instagram"]
+    assert _validate_platforms(["youtube", "instagram", "youtube", "x", "twitter", "linkedin", "threads", "facebook", "newsletter"]) == [
+        "youtube", "instagram", "x", "linkedin", "threads", "facebook", "newsletter"
+    ]
     with pytest.raises(CampaignError):
-        _validate_platforms(["facebook"])
+        _validate_platforms(["invalid name!"])
+    with pytest.raises(CampaignError):
+        _validate_platforms(["a" * 25])
 
 
 @pytest.mark.asyncio
@@ -127,7 +140,10 @@ async def test_extract_rules_parses_cleanly_with_mock_extractor():
                 credits_line="Clip from {{mention.tiktok}}. Follow @antihero_studios",
                 hashtags=["ad", "MISFITZ"],
             ),
-            "unknown_platform": ExtractedPlatformOverride(),
+            "x": ExtractedPlatformOverride(
+                credits_line="Clip from {{mention.x}}",
+            ),
+            "invalid platform!": ExtractedPlatformOverride(),
         },
     )
 
@@ -136,15 +152,51 @@ async def test_extract_rules_parses_cleanly_with_mock_extractor():
 
     assert result["name"] == "MISFITZ × Clipping Collective"
     assert result["description"] == "Clipping campaign for approved MISFITZ creators"
-    # "x" is filtered out since supported providers are youtube, tiktok, instagram
-    assert set(result["platforms"]) == {"tiktok", "instagram", "youtube"}
+    # "x" is supported as an expanded campaign platform
+    assert set(result["platforms"]) == {"tiktok", "instagram", "youtube", "x"}
     assert result["rules"]["caption_structure"] == "Hook -> talking point -> CTA"
     assert result["rules"]["topics_to_avoid"] == "No Brawl Stars logos, no personal gameplay"
     assert result["rules"]["hashtag_rules"]["required"] == ["ad", "MISFITZ"]
     assert result["rules"]["hashtag_rules"]["max_count"] == 2
-    # Only known platforms kept in platform_overrides
+    # Valid platforms kept in platform_overrides
     assert "tiktok" in result["platform_overrides"]
-    assert "unknown_platform" not in result["platform_overrides"]
+    assert "x" in result["platform_overrides"]
+    assert "invalid platform!" not in result["platform_overrides"]
+
+
+def test_video_and_subtitle_rules_validation():
+    rules = _validate_rules(
+        {
+            "video_rules": {
+                "output_format": "vertical_fit",
+                "clip_length": "campaign",
+                "instructions": "Clip only funny moments",
+                "creator_overlay": "misfitz",
+            },
+            "subtitle_rules": {
+                "caption_template": "misfitz_campaign",
+                "font_family": "Montserrat",
+                "font_size": 24,
+                "font_color": "#FFDD00",
+            },
+        }
+    )
+    assert rules["video_rules"]["output_format"] == "vertical_fit"
+    assert rules["video_rules"]["clip_length"] == "campaign"
+    assert rules["video_rules"]["instructions"] == "Clip only funny moments"
+    assert rules["video_rules"]["creator_overlay"] == "misfitz"
+    assert rules["subtitle_rules"]["caption_template"] == "misfitz_campaign"
+    assert rules["subtitle_rules"]["font_size"] == 24
+    assert rules["subtitle_rules"]["font_color"] == "#FFDD00"
+
+
+def test_video_rules_rejects_invalid_values():
+    with pytest.raises(CampaignError):
+        _validate_rules({"video_rules": {"output_format": "invalid_format"}})
+    with pytest.raises(CampaignError):
+        _validate_rules({"video_rules": {"clip_length": "invalid_length"}})
+    with pytest.raises(CampaignError):
+        _validate_rules({"subtitle_rules": {"font_size": 999}})
 
 
 @pytest.mark.asyncio

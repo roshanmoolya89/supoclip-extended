@@ -98,18 +98,10 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=runtime_config.cors_origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
-        allow_headers=[
-            "Content-Type",
-            "Authorization",
-            "x-supoclip-user-id",
-            "x-supoclip-ts",
-            "x-supoclip-signature",
-            "x-trace-id",
-            "user_id",
-            "Idempotency-Key",
-        ],
+        allow_headers=["*"],
         expose_headers=["x-trace-id"],
     )
 

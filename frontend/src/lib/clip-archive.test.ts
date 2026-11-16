@@ -1,4 +1,9 @@
-import { clipArchivePath, downloadAllClips } from "./clip-archive";
+import {
+  campaignArchivePath,
+  clipArchivePath,
+  downloadAllClips,
+  downloadCampaignArchive,
+} from "./clip-archive";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -55,5 +60,39 @@ describe("download all clips", () => {
 
   it("encodes the task id in the archive path", () => {
     expect(clipArchivePath("/api/tasks", "a/b")).toBe("/api/tasks/a%2Fb/clips/zip");
+    expect(campaignArchivePath("/api/tasks", "a/b")).toBe("/api/tasks/a%2Fb/campaign-export/zip");
+  });
+
+  it("downloads campaign package after preflight check", async () => {
+    const requests: string[] = [];
+    const triggered: string[] = [];
+
+    const result = await downloadCampaignArchive({
+      taskApiUrl: "/api/tasks",
+      taskId: "task-1",
+      readError: async () => "failed",
+      fallbackMessage: "Could not download campaign package",
+      request: (async (input: RequestInfo | URL) => {
+        requests.push(String(input));
+        return jsonResponse({
+          filename: "morning-routine-campaign-package.zip",
+          clip_count: 5,
+          total_bytes: 50000,
+          has_campaign_content: true,
+        });
+      }) as typeof fetch,
+      trigger: (href, filename) => triggered.push(`${filename}|${href}`),
+    });
+
+    expect(result).toEqual({
+      filename: "morning-routine-campaign-package.zip",
+      clipCount: 5,
+      hasCampaignContent: true,
+      totalBytes: 50000,
+    });
+    expect(requests).toEqual(["/api/tasks/task-1/campaign-export/zip/preflight"]);
+    expect(triggered).toEqual([
+      "morning-routine-campaign-package.zip|/api/tasks/task-1/campaign-export/zip",
+    ]);
   });
 });

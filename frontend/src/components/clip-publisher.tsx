@@ -311,7 +311,7 @@ export function ClipPublishButton({
   const [caption, setCaption] = useState("");
   const [hashtags, setHashtags] = useState("");
   const [copyByProvider, setCopyByProvider] = useState<
-    Partial<Record<SocialProviderId, { title: string; caption: string; hashtags: string; stale?: boolean; unresolved?: string[] }>>
+    Record<string, { title: string; caption: string; hashtags: string; stale?: boolean; unresolved?: string[] }>
   >({});
   const [activeTabProvider, setActiveTabProvider] = useState<SocialProviderId>("youtube");
   const [privacyByAccount, setPrivacyByAccount] = useState<Record<string, SocialPrivacyLevel | "">>({});
@@ -324,6 +324,7 @@ export function ClipPublishButton({
   const [isGeneratingCaption, setIsGeneratingCaption] = useState(false);
   const captionRevision = useRef(0);
   const captionRequest = useRef(0);
+  const [captionTokens, setCaptionTokens] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const activeConnections = useMemo(
@@ -437,6 +438,9 @@ export function ClipPublishButton({
       const data = await response.json();
       if (typeof data.caption !== "string" || !data.caption.trim()) throw new Error(t("captionFailed"));
       if (request === captionRequest.current && revision === captionRevision.current) {
+        if (data.tokens?.total_tokens) {
+          setCaptionTokens(Number(data.tokens.total_tokens));
+        }
         setCaption(data.caption);
         if (typeof data.title === "string") setTitle(data.title);
         if (Array.isArray(data.hashtags)) setHashtags(data.hashtags.join(", "));
@@ -759,6 +763,11 @@ export function ClipPublishButton({
                     >
                       {isGeneratingCaption ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
                       {isGeneratingCaption ? t("generatingCaption") : currentCopy?.stale ? t("regenerate") : t("generateCaption")}
+                      {captionTokens && !isGeneratingCaption ? (
+                        <span className="ml-1 text-[11px] text-muted-foreground font-normal">
+                          ({captionTokens} tokens)
+                        </span>
+                      ) : null}
                     </Button>
                   </div>
                   {currentPlaceholders.length > 0 && (

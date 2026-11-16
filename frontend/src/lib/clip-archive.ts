@@ -13,6 +13,10 @@ export function transcriptArchivePath(taskApiUrl: string, taskId: string): strin
   return `${taskApiUrl}/${encodeURIComponent(taskId)}/transcripts/zip`;
 }
 
+export function campaignArchivePath(taskApiUrl: string, taskId: string): string {
+  return `${taskApiUrl}/${encodeURIComponent(taskId)}/campaign-export/zip`;
+}
+
 /**
  * Download every clip of a task as one ZIP.
  *
@@ -86,4 +90,52 @@ export async function downloadAllTranscripts({
   }
   trigger(path, filename);
   return { filename, clipCount: transcriptCount };
+}
+
+/** Download every clip packaged with platform copy, metadata, and transcripts as one ZIP. */
+export async function downloadCampaignArchive({
+  taskApiUrl,
+  taskId,
+  readError,
+  fallbackMessage,
+  request = fetch,
+  trigger = triggerFileDownload,
+}: {
+  taskApiUrl: string;
+  taskId: string;
+  readError: (response: Response) => Promise<string>;
+  fallbackMessage: string;
+  request?: typeof fetch;
+  trigger?: (href: string, filename: string) => void;
+}): Promise<ClipArchivePreflight & { hasCampaignContent?: boolean; totalBytes?: number }> {
+  const path = campaignArchivePath(taskApiUrl, taskId);
+  const response = await request(`${path}/preflight`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await readError(response));
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(fallbackMessage);
+  }
+  const {
+    filename,
+    clip_count: clipCount,
+    has_campaign_content: hasCampaignContent,
+    total_bytes: totalBytes,
+  } = (payload ?? {}) as {
+    filename?: unknown;
+    clip_count?: unknown;
+    has_campaign_content?: unknown;
+    total_bytes?: unknown;
+  };
+  if (typeof filename !== "string" || !filename || typeof clipCount !== "number" || clipCount < 1) {
+    throw new Error(fallbackMessage);
+  }
+  trigger(path, filename);
+  return {
+    filename,
+    clipCount,
+    hasCampaignContent: Boolean(hasCampaignContent),
+    totalBytes: typeof totalBytes === "number" ? totalBytes : undefined,
+  };
 }

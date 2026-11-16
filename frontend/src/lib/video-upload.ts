@@ -150,27 +150,39 @@ export async function uploadVideoFile(
   const formData = new FormData();
   formData.append("video", file);
 
-  const uploadResponse = await fetch(uploadAuthorization.uploadUrl, {
-    method: "POST",
-    headers: uploadAuthorization.headers,
-    body: formData,
-  });
+  try {
+    const uploadResponse = await fetch(uploadAuthorization.uploadUrl, {
+      method: "POST",
+      headers: uploadAuthorization.headers,
+      body: formData,
+    });
 
-  if (!uploadResponse.ok) {
-    const fallbackMessage =
-      uploadResponse.status === 413
-        ? uploadTooLargeMessage(maxBytes)
-        : `Upload error: ${uploadResponse.status}`;
-    const uploadError = await parseApiError(uploadResponse, fallbackMessage);
-    throw new Error(formatSupportMessage(uploadError));
+    if (!uploadResponse.ok) {
+      const fallbackMessage =
+        uploadResponse.status === 413
+          ? uploadTooLargeMessage(maxBytes)
+          : `Upload error: ${uploadResponse.status}`;
+      const uploadError = await parseApiError(uploadResponse, fallbackMessage);
+      throw new Error(formatSupportMessage(uploadError));
+    }
+
+    const uploadResult = await uploadResponse.json();
+    if (typeof uploadResult.video_path !== "string" || !uploadResult.video_path) {
+      throw new Error("Upload finished without a video path. Please try again.");
+    }
+
+    return uploadResult.video_path;
+  } catch (error) {
+    // If direct upload fails due to CORS, network failure, or connection refused
+    // (browser throws TypeError: Failed to fetch), seamlessly fall back to proxy upload via Next.js (/api/upload).
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && (error.message.includes("fetch") || error.name === "TypeError"))
+    ) {
+      return uploadVideoFileViaProxy(file, maxBytes);
+    }
+    throw error;
   }
-
-  const uploadResult = await uploadResponse.json();
-  if (typeof uploadResult.video_path !== "string" || !uploadResult.video_path) {
-    throw new Error("Upload finished without a video path. Please try again.");
-  }
-
-  return uploadResult.video_path;
 }
 
 async function uploadVideoFileToS3(file: File, authorization: S3UploadAuthorization): Promise<string> {

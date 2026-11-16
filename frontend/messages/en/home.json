@@ -62,7 +62,10 @@
     "none": "No campaign",
     "description": "Reusable caption, hashtag and mention rules from Settings → Campaigns, applied to this video's post content.",
     "default": "default",
-    "manage": "Manage campaigns"
+    "manage": "Manage campaigns",
+    "presetBadge": "Preset",
+    "presetNotice": "Preset by \"{name}\". Controlled by your campaign rules.",
+    "editInSettings": "Edit in Settings"
   },
   "framingOptions": {
     "vertical": {

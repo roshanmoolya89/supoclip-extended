@@ -291,3 +291,105 @@ async def test_slot_is_released_when_the_stream_fails(tmp_path, redis_store):
             pass
 
     assert redis_store == {}
+
+
+def test_format_platform_and_clip_captions_text():
+    clip = {"id": "c1", "hook_title": "Sleep Smarter", "text": "Sleep is crucial for brain performance."}
+    items = [
+        {
+            "provider": "youtube",
+            "title": "Why You Must Sleep",
+            "caption": "Full breakdown of sleep cycles.",
+            "hashtags": ["shorts", "health"],
+            "mentions": ["drhuberman"],
+        },
+        {
+            "provider": "tiktok",
+            "caption": "Never skip sleep! 😴",
+            "hashtags": ["fyp", "sleep"],
+        },
+    ]
+
+    yt_text = clip_archive.format_platform_caption_text(items[0])
+    assert "Title: Why You Must Sleep" in yt_text
+    assert "Full breakdown of sleep cycles." in yt_text
+    assert "#shorts #health" in yt_text
+    assert "Mentions: @drhuberman" in yt_text
+
+    combined = clip_archive.format_clip_captions_text(items, clip)
+    assert "Clip: Sleep Smarter" in combined
+    assert "--- [YOUTUBE] ---" in combined
+    assert "--- [TIKTOK] ---" in combined
+    assert "Never skip sleep! 😴" in combined
+
+
+async def test_campaign_archive_preflight_and_download(client, monkeypatch, redis_store):
+    http, service, clips, db = client
+    clips[0]["text"] = "Why sleep matters transcript."
+
+    social_items = [
+        {
+            "clip_id": "clip-1",
+            "provider": "youtube",
+            "title": "Sleep Secrets",
+            "caption": "How to sleep better every night.",
+            "hashtags": ["sleep", "health"],
+            "mentions": ["expert"],
+        },
+        {
+            "clip_id": "clip-1",
+            "provider": "tiktok",
+            "title": None,
+            "caption": "Watch this before bed! 🌙",
+            "hashtags": ["tiktok", "viral"],
+        },
+    ]
+
+    campaign_data = {
+        "id": "camp-1",
+        "name": "Sleep Month 2026",
+        "description": "Sleep health campaign",
+        "platforms": ["youtube", "tiktok"],
+    }
+
+    monkeypatch.setattr(tasks.CampaignRepository, "get_campaign", AsyncMock(return_value=campaign_data))
+    monkeypatch.setattr(tasks.CampaignRepository, "list_clip_content", AsyncMock(return_value=social_items))
+
+    # Preflight
+    preflight_res = await http.get("/tasks/task/campaign-export/zip/preflight")
+    assert preflight_res.status_code == 200
+    pre_json = preflight_res.json()
+    assert pre_json["filename"] == "morning-routine-campaign-package.zip"
+    assert pre_json["clip_count"] == 2
+    assert pre_json["has_campaign_content"] is True
+    assert pre_json["total_bytes"] > 0
+
+    # Download
+    download_res = await http.get("/tasks/task/campaign-export/zip")
+    assert download_res.status_code == 200
+    assert download_res.headers["content-type"] == "application/zip"
+    assert "morning-routine-campaign-package.zip" in download_res.headers["content-disposition"]
+
+    with zipfile.ZipFile(io.BytesIO(download_res.content)) as archive:
+        assert archive.testzip() is None
+        names = archive.namelist()
+        assert "README.txt" in names
+        assert "campaign-overview.json" in names
+        assert "01-why-sleep-matters/01-why-sleep-matters.mp4" in names
+        assert "01-why-sleep-matters/captions.txt" in names
+        assert "01-why-sleep-matters/youtube.txt" in names
+        assert "01-why-sleep-matters/tiktok.txt" in names
+        assert "01-why-sleep-matters/metadata.json" in names
+        assert "01-why-sleep-matters/transcript.txt" in names
+        assert "02-clip-abcdef12/02-clip-abcdef12.mp4" in names
+
+        # Verify contents
+        yt_content = archive.read("01-why-sleep-matters/youtube.txt").decode("utf-8")
+        assert "Sleep Secrets" in yt_content
+        assert "#sleep #health" in yt_content
+
+        readme_content = archive.read("README.txt").decode("utf-8")
+        assert "Sleep Month 2026" in readme_content
+
+    assert redis_store == {}
+

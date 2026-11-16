@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { setupServer } from "msw/node";
+import { http, HttpResponse } from "msw";
 
 vi.mock("@testing-library/react", async () => {
   const { readFileSync, readdirSync } = await import("node:fs");
@@ -34,7 +35,9 @@ vi.mock("@testing-library/react", async () => {
   };
 });
 
-export const server = setupServer();
+export const server = setupServer(
+  http.get("/api/tasks/:id/social-content", () => HttpResponse.json({ content: [] }))
+);
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {

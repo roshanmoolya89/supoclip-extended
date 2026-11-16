@@ -522,7 +522,11 @@ def create_optimized_clip(
                     broll_overlays=overlays,
                     campaign_overlay=(
                         Path(__file__).parent / "media" / "assets" / campaign_asset
-                        if caption_template == "misfitz_campaign"
+                        if (
+                            caption_template == "misfitz_campaign"
+                            or (campaign_creator and campaign_creator != "generic")
+                        )
+                        and (Path(__file__).parent / "media" / "assets" / campaign_asset).is_file()
                         else None
                     ),
                 )[0]

@@ -62,7 +62,10 @@
     "none": "Tanpa kampanye",
     "description": "Aturan caption, hashtag, dan mention dari Pengaturan → Kampanye yang diterapkan pada konten video ini.",
     "default": "bawaan",
-    "manage": "Kelola kampanye"
+    "manage": "Kelola kampanye",
+    "presetBadge": "Preset",
+    "presetNotice": "Diprasetkan oleh \"{name}\". Dikontrol oleh aturan kampanye Anda.",
+    "editInSettings": "Edit di Pengaturan"
   },
   "framingOptions": {
     "vertical": {

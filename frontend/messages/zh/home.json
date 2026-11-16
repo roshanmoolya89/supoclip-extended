@@ -62,7 +62,10 @@
     "none": "不使用营销活动",
     "description": "来自“设置 → 营销活动”的可复用文案、标签和提及规则，应用于此视频的发布内容。",
     "default": "默认",
-    "manage": "管理营销活动"
+    "manage": "管理营销活动",
+    "presetBadge": "预设",
+    "presetNotice": "由“{name}”预设。由你的营销活动规则控制。",
+    "editInSettings": "在设置中编辑"
   },
   "framingOptions": {
     "vertical": {

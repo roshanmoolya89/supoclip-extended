@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import io
+import json
 import logging
 from pathlib import Path
 import re
@@ -47,6 +48,7 @@ class ArchiveEntry:
     name: str
     reference: str
     size: int
+    content: bytes | None = None
 
 
 class ClipArchiveBusy(Exception):
@@ -150,6 +152,202 @@ def transcript_archive_filename(title: str | None) -> str:
     return f"{slugify(title) or 'supoclip'}-transcripts.zip"
 
 
+def campaign_archive_filename(title: str | None) -> str:
+    return f"{slugify(title) or 'supoclip'}-campaign-package.zip"
+
+
+def format_platform_caption_text(item: dict[str, Any]) -> str:
+    """Format single platform copy into a ready-to-copy text file."""
+    parts = []
+    title = (item.get("title") or "").strip()
+    if title:
+        parts.append(f"Title: {title}\n")
+    caption = (item.get("caption") or "").strip()
+    if caption:
+        parts.append(caption)
+    hashtags = item.get("hashtags")
+    if isinstance(hashtags, list) and hashtags:
+        tags_str = " ".join(f"#{t.lstrip('#')}" for t in hashtags)
+        parts.append(f"\n{tags_str}")
+    elif isinstance(hashtags, str) and hashtags.strip():
+        parts.append(f"\n{hashtags.strip()}")
+    mentions = item.get("mentions")
+    if isinstance(mentions, list) and mentions:
+        mentions_str = " ".join(f"@{m.lstrip('@')}" for m in mentions)
+        parts.append(f"\nMentions: {mentions_str}")
+    return "\n".join(parts).strip() + "\n"
+
+
+def format_clip_captions_text(
+    social_items: list[dict[str, Any]],
+    clip: dict[str, Any],
+) -> str:
+    """Format human-readable combined captions document for all platforms."""
+    lines = [
+        "=" * 70,
+        f"Clip: {clip.get('hook_title') or clip.get('id') or 'Clip'}",
+        f"ID: {clip.get('id')}",
+        "=" * 70,
+        "",
+    ]
+    if not social_items:
+        lines.append("No campaign social content has been generated for this clip yet.")
+        lines.append("")
+        transcript = (clip.get("text") or "").strip()
+        if transcript:
+            lines.append("Transcript:")
+            lines.append(transcript)
+            lines.append("")
+        return "\n".join(lines)
+
+    for item in social_items:
+        provider = str(item.get("provider") or "generic").upper()
+        lines.append(f"--- [{provider}] ---")
+        title = (item.get("title") or "").strip()
+        if title:
+            lines.append(f"Title: {title}")
+        caption = (item.get("caption") or "").strip()
+        if caption:
+            lines.append("Caption:")
+            lines.append(caption)
+        hashtags = item.get("hashtags")
+        if isinstance(hashtags, list) and hashtags:
+            clean_tags = " ".join(f"#{t.lstrip('#')}" for t in hashtags)
+            lines.append(f"Hashtags: {clean_tags}")
+        elif isinstance(hashtags, str) and hashtags.strip():
+            lines.append(f"Hashtags: {hashtags.strip()}")
+        mentions = item.get("mentions")
+        if isinstance(mentions, list) and mentions:
+            clean_mentions = " ".join(f"@{m.lstrip('@')}" for m in mentions)
+            lines.append(f"Mentions: {clean_mentions}")
+        unresolved = item.get("unresolved")
+        if isinstance(unresolved, list) and unresolved:
+            lines.append(f"Warning: Unresolved mentions: {', '.join(unresolved)}")
+        if item.get("stale"):
+            lines.append("Note: Content may be stale relative to the latest transcript/rules.")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def resolve_campaign_export_entries(
+    clips: list[dict[str, Any]],
+    social_content_by_clip: dict[str, list[dict[str, Any]]],
+    storage: MediaStorage,
+    workflow: str | None = None,
+    task: dict[str, Any] | None = None,
+    campaign: dict[str, Any] | None = None,
+) -> list[ArchiveEntry]:
+    """Assemble all video clips, caption texts, transcripts, and metadata into archive entries."""
+    present = []
+    for clip in order_for_archive(clips, workflow):
+        reference = clip.get("file_path") or ""
+        if not reference:
+            continue
+        if is_s3(reference):
+            size = storage.object_size(reference)
+        else:
+            path = Path(reference)
+            size = path.stat().st_size if path.is_file() else None
+        if size is None:
+            logger.warning("Skipping clip %s in campaign archive: file is missing", clip.get("id"))
+            continue
+        present.append((clip, reference, size))
+
+    kept = [clip for clip, _, _ in present]
+    names = series_entry_names(kept) if workflow == "series" else archive_entry_names(kept)
+
+    entries: list[ArchiveEntry] = []
+
+    # 1. Root summary README.txt
+    task_title = (task or {}).get("source_title") or (task or {}).get("title") or "SupoClip Task"
+    campaign_name = (campaign or {}).get("name")
+    readme_lines = [
+        "=" * 80,
+        "SupoClip Campaign Assets Package",
+        "=" * 80,
+        f"Source Video: {task_title}",
+    ]
+    if campaign_name:
+        readme_lines.append(f"Campaign: {campaign_name}")
+    readme_lines.extend([
+        f"Clips Exported: {len(kept)}",
+        f"Exported Date: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}",
+        "",
+        "Folder Contents:",
+        "Each clip folder contains:",
+        "  - The full rendered video file (.mp4)",
+        "  - captions.txt: Complete platform-by-platform copy, hashtags, and mentions",
+        "  - <platform>.txt: Clean text ready to copy-paste for that specific platform",
+        "  - metadata.json: Structured JSON data for automation, schedulers, or APIs",
+        "  - transcript.txt: Plaintext clip transcript (if available)",
+        "=" * 80,
+    ])
+    readme_bytes = "\n".join(readme_lines).encode("utf-8")
+    entries.append(ArchiveEntry("README.txt", "", len(readme_bytes), content=readme_bytes))
+
+    # 2. Root summary campaign-overview.json
+    overview_data = {
+        "task_id": (task or {}).get("id"),
+        "source_title": task_title,
+        "campaign": {
+            "id": (campaign or {}).get("id"),
+            "name": campaign_name,
+            "description": (campaign or {}).get("description"),
+            "platforms": (campaign or {}).get("platforms"),
+        } if campaign else None,
+        "clip_count": len(kept),
+        "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "clips": [],
+    }
+
+    # 3. Process each clip folder
+    for (clip, reference, size), video_name in zip(present, names):
+        folder_name = video_name[:-4]  # e.g. "01-why-sleep-matters"
+        clip_id = str(clip.get("id") or "")
+        social_items = social_content_by_clip.get(clip_id, [])
+
+        # Add clip video entry
+        entries.append(ArchiveEntry(f"{folder_name}/{video_name}", reference, size))
+
+        # Add captions.txt
+        captions_text = format_clip_captions_text(social_items, clip)
+        b_captions = captions_text.encode("utf-8")
+        entries.append(ArchiveEntry(f"{folder_name}/captions.txt", "", len(b_captions), content=b_captions))
+
+        # Add per-platform text files
+        for item in social_items:
+            provider = str(item.get("provider") or "generic").lower()
+            plat_text = format_platform_caption_text(item)
+            b_plat = plat_text.encode("utf-8")
+            entries.append(ArchiveEntry(f"{folder_name}/{provider}.txt", "", len(b_plat), content=b_plat))
+
+        # Add metadata.json
+        if social_items:
+            meta_json = json.dumps(social_items, indent=2, default=str)
+            b_json = meta_json.encode("utf-8")
+            entries.append(ArchiveEntry(f"{folder_name}/metadata.json", "", len(b_json), content=b_json))
+
+        # Add transcript.txt if present
+        transcript = (clip.get("text") or "").strip()
+        if transcript:
+            b_trans = transcript.encode("utf-8")
+            entries.append(ArchiveEntry(f"{folder_name}/transcript.txt", "", len(b_trans), content=b_trans))
+
+        overview_data["clips"].append({
+            "id": clip_id,
+            "folder": folder_name,
+            "video_file": video_name,
+            "hook_title": clip.get("hook_title"),
+            "platforms": [it.get("provider") for it in social_items if it.get("provider")],
+        })
+
+    b_overview = json.dumps(overview_data, indent=2, default=str).encode("utf-8")
+    entries.append(ArchiveEntry("campaign-overview.json", "", len(b_overview), content=b_overview))
+
+    return entries
+
+
 def resolve_transcript_entries(
     clips: list[dict[str, Any]], workflow: str | None = None
 ) -> list[ArchiveEntry]:
@@ -204,6 +402,8 @@ def resolve_entries(
 
 def open_entry(entry: ArchiveEntry, storage: MediaStorage):
     """A binary reader with ``read(n)`` and ``close()``. Blocking."""
+    if entry.content is not None:
+        return io.BytesIO(entry.content)
     if is_s3(entry.reference):
         return storage.open_object(entry.reference)
     return open(entry.reference, "rb")

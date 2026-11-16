@@ -62,7 +62,10 @@
     "none": "Sem campanha",
     "description": "Regras reutilizáveis de legenda, hashtag e menção de Configurações → Campanhas, aplicadas ao conteúdo deste vídeo.",
     "default": "padrão",
-    "manage": "Gerenciar campanhas"
+    "manage": "Gerenciar campanhas",
+    "presetBadge": "Predefinição",
+    "presetNotice": "Predefinido por \"{name}\". Controlado pelas regras da sua campanha.",
+    "editInSettings": "Editar em Configurações"
   },
   "framingOptions": {
     "vertical": {

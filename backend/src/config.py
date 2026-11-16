@@ -217,8 +217,16 @@ class Config:
         self.cors_origins = self._get_csv_env(
             "CORS_ORIGINS",
             [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+                "http://localhost:3001",
+                "http://127.0.0.1:3001",
                 "http://localhost:3107",
+                "http://127.0.0.1:3107",
                 "http://sp.localhost:3107",
+                "http://supoclip.localhost:3107",
+                "http://sp.localhost:3000",
+                "http://supoclip.localhost:3000",
             ],
         )
         self.aws_region = self._get_optional_env("AWS_REGION")

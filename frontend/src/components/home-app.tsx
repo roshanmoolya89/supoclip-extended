@@ -163,7 +163,6 @@ export default function HomeApp() {
 
   const [captionTemplate, setCaptionTemplate] = useState("default");
   const [campaignStyle, setCampaignStyle] = useState<NonNullable<CreateSettings["campaignStyle"]>>("none");
-  const isMisfitzCampaign = campaignStyle === "misfitz";
   // Campaign caption/hashtag rules (Settings → Campaigns); the backend applies
   // the user's default campaign when this is left unset.
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -175,6 +174,7 @@ export default function HomeApp() {
   const [isClipLengthLoading, setIsClipLengthLoading] = useState(false);
   const clipLengthEdited = useRef(false);
   const clipLengthSave = useRef<Promise<unknown>>(Promise.resolve());
+  const applyCampaignRef = useRef<(campaign: Campaign | null) => void>(() => {});
   const [addSubtitles, setAddSubtitles] = useState(true);
   const [brollAvailable, setBrollAvailable] = useState(false);
   const [includeBroll, setIncludeBroll] = useState(false);
@@ -212,7 +212,7 @@ export default function HomeApp() {
   // When the link box was last held back for the user to look (a suggestion or a request without a link).
   const heldAt = useRef(0);
   const durationFile = useRef<File | null>(null);
-  const activeWorkflow: Workflow = isMisfitzCampaign ? "highlights" : workflowsEnabled && offeredWorkflows.has(workflow) ? workflow : "highlights";
+  const activeWorkflow: Workflow = workflowsEnabled && offeredWorkflows.has(workflow) ? workflow : "highlights";
   // A saved series is plain highlights until the server says otherwise, and
   // submitting that early would charge for the wrong thing.
   const awaitingWorkflows = workflowsInfo === null && workflow !== "highlights";
@@ -312,7 +312,12 @@ export default function HomeApp() {
         setCampaigns(list);
         setCampaignId((current) => {
           if (current && list.some((campaign) => campaign.id === current)) return current;
-          return data.default_id ?? null;
+          const defId = data.default_id ?? null;
+          if (defId) {
+            const defCamp = list.find((c) => c.id === defId);
+            if (defCamp) applyCampaignRef.current(defCamp);
+          }
+          return defId;
         });
       })
       .catch(() => {});
@@ -668,16 +673,61 @@ export default function HomeApp() {
     ? ["auto", ...[...PART_COUNT_OPTIONS.filter((value): value is Exclude<typeof value, "auto"> => value !== "auto"), partCount].sort((a, b) => a - b)]
     : [...PART_COUNT_OPTIONS];
   const partLabel = partCount === "auto" ? t("parts.auto") : String(partCount);
-  const captionSummary = isMisfitzCampaign ? t("campaignStyle.name") : addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
+  const selectedCampaign = campaigns.find((c) => c.id === campaignId) ?? null;
+
+  const applyCampaign = (nextCampaign: Campaign | null) => {
+    setCampaignId(nextCampaign ? nextCampaign.id : null);
+    if (!nextCampaign) return;
+    const vRules = nextCampaign.rules?.video_rules;
+    const sRules = nextCampaign.rules?.subtitle_rules;
+
+    // Output format: campaign preset or system default "vertical"
+    if (vRules?.output_format) {
+      setOutputFormat(vRules.output_format);
+    } else {
+      setOutputFormat("vertical");
+    }
+
+    // Clip length: campaign preset or system default "auto"
+    if (vRules?.clip_length && isClipLength(vRules.clip_length)) {
+      if (usesWorkflowLength) {
+        setWorkflowLength(vRules.clip_length);
+      } else {
+        chooseClipLength(vRules.clip_length);
+      }
+    } else {
+      if (usesWorkflowLength) {
+        setWorkflowLength("auto");
+      } else {
+        chooseClipLength("auto");
+      }
+    }
+
+    // Subtitle template: campaign preset or system default "default"
+    if (sRules?.caption_template) {
+      setCaptionTemplate(sRules.caption_template);
+    } else {
+      setCaptionTemplate("default");
+    }
+
+    // Font styling: campaign preset or template defaults
+    setFontFamily(sRules?.font_family ?? null);
+    setFontSize(typeof sRules?.font_size === "number" ? sRules.font_size : null);
+    setFontColor(sRules?.font_color ?? null);
+    setAddSubtitles(true);
+  };
+  applyCampaignRef.current = applyCampaign;
+
+  const captionSummary = addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
   const settingsSummary = [
-    isMisfitzCampaign ? t("campaignStyle.length") : lengthText(selectedLength),
+    lengthText(selectedLength),
     ...(activeWorkflow === "series" ? [t("parts.picker", { value: partLabel })] : []),
     addSubtitles ? `${t("captions")}: ${captionSummary}` : captionSummary,
-    isMisfitzCampaign ? t("campaignStyle.framing") : t(`framingOptions.${outputFormat}.label`),
+    t(`framingOptions.${outputFormat}.label`),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
   const changedCount = advancedCount + (includeBroll ? 1 : 0);
-  const settingsChanged = campaignStyle !== "none" || changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
+  const settingsChanged = campaignId !== null || changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
   const settingsToSave = JSON.stringify({
@@ -808,19 +858,18 @@ export default function HomeApp() {
 
       const request: Record<string, unknown> = {
         source: { url: videoUrl, title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null },
-        font_options: isMisfitzCampaign ? {} : fontOptions,
-        caption_template: isMisfitzCampaign ? "misfitz_campaign" : captionTemplate,
+        font_options: fontOptions,
+        caption_template: captionTemplate,
         processing_mode: "fast",
-        output_format: isMisfitzCampaign ? "vertical_fit" : outputFormat,
-        clip_length: isMisfitzCampaign ? "campaign" : selectedLength,
-        add_subtitles: isMisfitzCampaign || addSubtitles,
+        output_format: outputFormat,
+        clip_length: selectedLength,
+        add_subtitles: addSubtitles,
         include_broll: brollAvailable && includeBroll,
         cut_long_pauses: cutLongPauses,
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
       };
-      if (isMisfitzCampaign) request.campaign_style = "misfitz";
       // Only sent when the user has campaigns; null is explicit "no campaign
       // for this one", absent lets the backend apply the default campaign.
       if (campaigns.length > 0) request.campaign_id = campaignId;
@@ -901,6 +950,21 @@ export default function HomeApp() {
       })
     : null;
 
+  const campaignPresetNotice = selectedCampaign ? (
+    <div className="mb-3 flex items-center justify-between rounded-lg border border-brand/20 bg-brand/5 px-3 py-2 text-xs">
+      <div className="flex items-center gap-1.5 font-medium text-foreground">
+        <Megaphone className="size-3.5 shrink-0 text-brand" />
+        <span>{t("campaignRules.presetNotice", { name: selectedCampaign.name })}</span>
+      </div>
+      <Link
+        href="/settings/campaigns"
+        className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+      >
+        {t("campaignRules.editInSettings")}
+      </Link>
+    </div>
+  ) : null;
+
   return (
     <AppShell>
       <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-10 sm:px-8 md:pt-[12vh]">
@@ -925,7 +989,7 @@ export default function HomeApp() {
 
           <VideoDownloadStatus />
 
-                  {workflowsEnabled && !isMisfitzCampaign && (
+          {workflowsEnabled && (
             <section className="mt-8 animate-rise" aria-labelledby="what-to-make">
               <p id="what-to-make" className="mb-2 text-sm font-medium">{t("whatToMake")}</p>
               <WorkflowPicker value={activeWorkflow} onChange={chooseWorkflow} disabled={controlsDisabled} available={offeredWorkflows} labelId="what-to-make" />
@@ -1020,6 +1084,24 @@ export default function HomeApp() {
                 </>
               )}
             </div>
+
+            {selectedCampaign?.rules?.video_rules?.instructions && (
+              <div className="flex items-center gap-2 pb-2 pl-3 pr-3 text-xs text-muted-foreground sm:pl-[4.5rem] sm:pr-4">
+                <Megaphone className="size-3.5 text-brand shrink-0" />
+                <span className="truncate">
+                  <strong>{selectedCampaign.name}</strong> {t("campaignRules.label")} active
+                </span>
+                {!instructionsOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setInstructionsOpen(true)}
+                    className="ml-auto font-medium text-foreground underline-offset-2 hover:underline"
+                  >
+                    + {t("instructions.chip")}
+                  </button>
+                )}
+              </div>
+            )}
 
             {activeWorkflow === "topic" && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
@@ -1149,33 +1231,19 @@ export default function HomeApp() {
                 label={t("composerSettings.chip")}
                 footer={<button type="button" disabled={controlsDisabled} onClick={resetCreateSettings} className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">{t("composerSettings.reset")}</button>}
                 sections={[
-                  { id: "campaign-style", label: t("campaignStyle.label"), icon: <Sparkles />, value: isMisfitzCampaign ? t("campaignStyle.name") : t("campaignStyle.none"), content: (
-                    <div className="space-y-2">
-                      <p className="px-1 text-xs text-muted-foreground">{t("campaignStyle.description")}</p>
-                      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("campaignStyle.label")}>
-                        {(["none", "misfitz"] as const).map((style) => (
-                          <button key={style} type="button" role="radio" aria-checked={campaignStyle === style}
-                            onClick={() => { setCampaignStyle(style); if (style === "misfitz") { setWorkflow("highlights"); setShowTopicIssue(false); } }} disabled={controlsDisabled}
-                            className={cn("rounded-lg border px-3 py-2 text-left text-sm", campaignStyle === style ? "border-foreground bg-muted" : "hover:bg-muted")}>
-                            {t(style === "misfitz" ? "campaignStyle.name" : "campaignStyle.none")}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) },
-                  ...(campaigns.length > 0 ? [{ id: "campaign-rules", label: t("campaignRules.label"), icon: <Megaphone />, value: campaigns.find((campaign) => campaign.id === campaignId)?.name ?? t("campaignRules.none"), content: (
-                    <div className="space-y-2">
+                  { id: "campaign", label: t("campaignRules.label"), icon: <Megaphone />, value: selectedCampaign?.name ?? t("campaignRules.none"), content: (
+                    <div className="space-y-3">
                       <p className="px-1 text-xs text-muted-foreground">{t("campaignRules.description")}</p>
                       <div role="radiogroup" aria-label={t("campaignRules.label")} className="grid gap-1">
                         <button type="button" role="radio" aria-checked={campaignId === null} disabled={controlsDisabled}
-                          onClick={() => setCampaignId(null)}
+                          onClick={() => { applyCampaign(null); setCampaignStyle("none"); }}
                           className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", campaignId === null && "bg-muted")}>
                           <span>{t("campaignRules.none")}</span>
                           {campaignId === null && <Check className="size-4" />}
                         </button>
                         {campaigns.map((campaign) => (
                           <button key={campaign.id} type="button" role="radio" aria-checked={campaignId === campaign.id} disabled={controlsDisabled}
-                            onClick={() => setCampaignId(campaign.id)}
+                            onClick={() => { applyCampaign(campaign); setCampaignStyle("none"); }}
                             className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", campaignId === campaign.id && "bg-muted")}>
                             <span className="truncate">{campaign.name}</span>
                             <span className="flex items-center gap-1.5">
@@ -1187,13 +1255,14 @@ export default function HomeApp() {
                       </div>
                       <Link href="/settings/campaigns" className="block px-1 text-xs text-muted-foreground underline-offset-2 hover:underline">{t("campaignRules.manage")}</Link>
                     </div>
-                  ) }] : []),
-                  { id: "length", label: lengthText("picker"), icon: <Timer />, value: isMisfitzCampaign ? t("campaignStyle.length") : lengthText(selectedLength), content: (
+                  ) },
+                  { id: "length", label: lengthText("picker"), icon: <Timer />, value: selectedCampaign ? `${lengthText(selectedLength)} (${t("campaignRules.presetBadge")})` : lengthText(selectedLength), content: (
                     <>
+                  {campaignPresetNotice}
                   <p className="mb-2 text-sm font-medium">{lengthText("title")}</p>
                   <div role="radiogroup" aria-label={lengthText("title")} className="grid gap-1">
                     {CLIP_LENGTHS.map((length) => (
-                      <button type="button" role="radio" aria-checked={selectedLength === length} disabled={controlsDisabled} key={length} onClick={() => (usesWorkflowLength ? setWorkflowLength(length) : chooseClipLength(length))} className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", selectedLength === length && "bg-muted")}>
+                      <button type="button" role="radio" aria-checked={selectedLength === length} disabled={controlsDisabled || Boolean(selectedCampaign)} key={length} onClick={() => (usesWorkflowLength ? setWorkflowLength(length) : chooseClipLength(length))} className={cn("flex items-center justify-between rounded-lg px-3 py-2 text-sm hover:bg-muted disabled:opacity-50", selectedLength === length && "bg-muted")}>
                         <span>{lengthText(length)}</span>
                         {selectedLength === length && <Check className="size-4" />}
                       </button>
@@ -1233,12 +1302,13 @@ export default function HomeApp() {
                     <p className="mt-2 text-xs text-muted-foreground">{t("parts.autoHint")}</p>
                     </>
                   ) }] : []),
-                  { id: "captions", label: t("captions"), icon: addSubtitles ? <Captions /> : <CaptionsOff />, value: captionSummary, flush: true, content: (
+                  { id: "captions", label: t("captions"), icon: addSubtitles ? <Captions /> : <CaptionsOff />, value: selectedCampaign ? `${captionSummary} (${t("campaignRules.presetBadge")})` : captionSummary, flush: true, content: (
                   <div className="grid gap-0 sm:h-full sm:grid-cols-[minmax(0,1fr)_180px]">
                     <div className="min-w-0 space-y-4 overflow-y-auto p-4">
+                      {campaignPresetNotice}
                       <div className="flex items-center justify-between gap-4 border-b pb-4">
                         <label htmlFor="add-captions" className="text-sm font-medium">{t("captions")}</label>
-                        <Switch id="add-captions" checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled} />
+                        <Switch id="add-captions" checked={addSubtitles} onCheckedChange={setAddSubtitles} disabled={controlsDisabled || Boolean(selectedCampaign)} />
                       </div>
                       <div className={cn(!addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
                         <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("captionStyle")}</p>
@@ -1248,9 +1318,10 @@ export default function HomeApp() {
                               key={template.id}
                               type="button"
                               role="radio"
+                              disabled={controlsDisabled || Boolean(selectedCampaign)}
                               aria-checked={captionTemplate === template.id}
                               onClick={() => setCaptionTemplate(template.id)}
-                              className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent", captionTemplate === template.id && "bg-accent")}
+                              className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent disabled:opacity-50", captionTemplate === template.id && "bg-accent")}
                             >
                               <span className="size-3 shrink-0 rounded-full border" style={{ backgroundColor: template.font_color || "#fff" }} />
                               <span className="min-w-0 flex-1">
@@ -1266,7 +1337,7 @@ export default function HomeApp() {
                       <div className={cn("space-y-3 border-t pt-4", !addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
                         <div className="flex items-center justify-between">
                           <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("customize")}</p>
-                          {customized && (
+                          {customized && !selectedCampaign && (
                             <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setFontFamily(null); setFontSize(null); setFontColor(null); }}>
                               {t("resetTemplate")}
                             </button>
@@ -1276,7 +1347,7 @@ export default function HomeApp() {
                           <div className="flex items-center justify-between gap-2">
                             <label className="text-sm">{t("font")}</label>
                             <input ref={fontUploadInputRef} type="file" accept=".ttf,.otf" onChange={handleFontUpload} className="hidden" />
-                            <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" disabled={controlsDisabled || isUploadingFont} onClick={() => canUploadCustomFonts ? fontUploadInputRef.current?.click() : openUpgrade({ kind: "custom_fonts" })}>
+                            <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" disabled={controlsDisabled || isUploadingFont || Boolean(selectedCampaign)} onClick={() => canUploadCustomFonts ? fontUploadInputRef.current?.click() : openUpgrade({ kind: "custom_fonts" })}>
                               <Upload className="size-3" />{isUploadingFont ? t("status.uploadingFont") : t("uploadFont")}
                             </Button>
                           </div>
@@ -1286,9 +1357,9 @@ export default function HomeApp() {
                             </button>
                           )}
                           {availableFonts.length > FONT_SEARCH_THRESHOLD && (
-                            <Input value={fontSearch} onChange={(e) => setFontSearch(e.target.value)} placeholder={t("searchFonts")} className="h-8" />
+                            <Input value={fontSearch} onChange={(e) => setFontSearch(e.target.value)} placeholder={t("searchFonts")} disabled={controlsDisabled || Boolean(selectedCampaign)} className="h-8" />
                           )}
-                          <Select value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => setFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
+                          <Select disabled={controlsDisabled || Boolean(selectedCampaign)} value={fontFamily ?? FONT_TEMPLATE_DEFAULT_VALUE} onValueChange={(value) => setFontFamily(value === FONT_TEMPLATE_DEFAULT_VALUE ? null : value)}>
                             <SelectTrigger className="w-full"><SelectValue placeholder={t("templateDefault")} /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value={FONT_TEMPLATE_DEFAULT_VALUE}>{t("templateDefault")}</SelectItem>
@@ -1300,18 +1371,18 @@ export default function HomeApp() {
                           </Select>
                           {fontLoadError && <p className="text-xs text-amber-700 dark:text-amber-400">{fontLoadError}</p>}
                         </div>
-                        <CaptionSizeControl value={fontSize} onChange={setFontSize} disabled={controlsDisabled} />
+                        <CaptionSizeControl value={fontSize} onChange={setFontSize} disabled={controlsDisabled || Boolean(selectedCampaign)} />
                         <div className="space-y-2">
                           <p className="text-sm">{t("color")}</p>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button type="button" onClick={() => setFontColor(null)} className={cn("h-7 rounded-full border px-2.5 text-xs", fontColor === null ? "border-foreground bg-foreground text-background" : "hover:bg-accent")}>{t("template")}</button>
+                            <button type="button" disabled={controlsDisabled || Boolean(selectedCampaign)} onClick={() => setFontColor(null)} className={cn("h-7 rounded-full border px-2.5 text-xs disabled:opacity-50", fontColor === null ? "border-foreground bg-foreground text-background" : "hover:bg-accent")}>{t("template")}</button>
                             {COLOR_SWATCHES.map((color) => (
-                              <button key={color} type="button" onClick={() => setFontColor(color)} title={color} aria-label={t("captionColor", { color })}
-                                className={cn("size-7 rounded-full border-2 transition-transform hover:scale-110", fontColor === color ? "border-foreground" : "border-border")}
+                              <button key={color} type="button" disabled={controlsDisabled || Boolean(selectedCampaign)} onClick={() => setFontColor(color)} title={color} aria-label={t("captionColor", { color })}
+                                className={cn("size-7 rounded-full border-2 transition-transform hover:scale-110 disabled:opacity-50 disabled:hover:scale-100", fontColor === color ? "border-foreground" : "border-border")}
                                 style={{ backgroundColor: color }} />
                             ))}
-                            <label className="relative size-7 cursor-pointer overflow-hidden rounded-full border-2 border-dashed border-border" title={t("customColor")}>
-                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => setFontColor(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" aria-label={t("customCaptionColor")} />
+                            <label className={cn("relative size-7 overflow-hidden rounded-full border-2 border-dashed border-border", selectedCampaign ? "cursor-not-allowed opacity-50" : "cursor-pointer")} title={t("customColor")}>
+                              <input type="color" value={fontColor ?? "#FFFFFF"} onChange={(e) => setFontColor(e.target.value)} disabled={controlsDisabled || Boolean(selectedCampaign)} className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed" aria-label={t("customCaptionColor")} />
                               <span className="absolute inset-1 rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
                             </label>
                           </div>
@@ -1330,8 +1401,9 @@ export default function HomeApp() {
                     </div>
                   </div>
                   ) },
-                  { id: "framing", label: t("framing"), icon: <Crop />, value: t(`framingOptions.${outputFormat}.label`), content: (
+                  { id: "framing", label: t("framing"), icon: <Crop />, value: selectedCampaign ? `${t(`framingOptions.${outputFormat}.label`)} (${t("campaignRules.presetBadge")})` : t(`framingOptions.${outputFormat}.label`), content: (
                     <>
+                  {campaignPresetNotice}
                   <p className="mb-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("framing")}</p>
                   <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t("framing")}>
                     {FRAMING_IDS.map((id) => (
@@ -1340,8 +1412,9 @@ export default function HomeApp() {
                         type="button"
                         role="radio"
                         aria-checked={outputFormat === id}
+                        disabled={controlsDisabled || Boolean(selectedCampaign)}
                         onClick={() => setOutputFormat(id)}
-                        className={cn("rounded-xl border p-3 text-left transition-colors hover:bg-accent", outputFormat === id && "border-foreground ring-1 ring-foreground")}
+                        className={cn("rounded-xl border p-3 text-left transition-colors hover:bg-accent disabled:opacity-50", outputFormat === id && "border-foreground ring-1 ring-foreground")}
                       >
                         <FramingGlyph kind={id} />
                         <span className="mt-2 block text-sm font-medium">{t(`framingOptions.${id}.label`)}</span>

@@ -62,7 +62,10 @@
     "none": "Keine Kampagne",
     "description": "Wiederverwendbare Regeln für Untertitel, Hashtags und Erwähnungen aus Einstellungen → Kampagnen, angewendet auf die Beitragsinhalte dieses Videos.",
     "default": "Standard",
-    "manage": "Kampagnen verwalten"
+    "manage": "Kampagnen verwalten",
+    "presetBadge": "Voreinstellung",
+    "presetNotice": "Voreingestellt durch „{name}“. Wird durch deine Kampagnenregeln gesteuert.",
+    "editInSettings": "In Einstellungen bearbeiten"
   },
   "framingOptions": {
     "vertical": {

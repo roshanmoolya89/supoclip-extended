@@ -62,7 +62,10 @@
     "none": "Sin campaña",
     "description": "Reglas reutilizables de descripciones, hashtags y menciones de Ajustes → Campañas, aplicadas al contenido de este vídeo.",
     "default": "predeterminada",
-    "manage": "Administrar campañas"
+    "manage": "Administrar campañas",
+    "presetBadge": "Preajuste",
+    "presetNotice": "Preestablecido por \"{name}\". Controlado por las reglas de tu campaña.",
+    "editInSettings": "Editar en Configuración"
   },
   "framingOptions": {
     "vertical": {

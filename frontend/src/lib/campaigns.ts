@@ -10,6 +10,20 @@ export type CampaignHashtagRules = {
   max_count?: number;
 };
 
+export type CampaignVideoRules = {
+  output_format?: "vertical" | "vertical_fit" | "vertical_pan" | "vertical_split" | "original";
+  clip_length?: string;
+  instructions?: string;
+  creator_overlay?: string;
+};
+
+export type CampaignSubtitleRules = {
+  caption_template?: string;
+  font_family?: string | null;
+  font_size?: number | null;
+  font_color?: string | null;
+};
+
 export type CampaignRules = {
   caption_structure?: string;
   title_rules?: string;
@@ -18,6 +32,8 @@ export type CampaignRules = {
   tone?: string;
   topics_to_avoid?: string;
   hashtag_rules?: CampaignHashtagRules;
+  video_rules?: CampaignVideoRules;
+  subtitle_rules?: CampaignSubtitleRules;
 };
 
 export type CampaignPlatformOverride = {
@@ -49,7 +65,46 @@ export type CampaignPayload = {
   platforms?: string[];
 };
 
-export const CAMPAIGN_PLATFORMS = ["youtube", "instagram", "tiktok"] as const;
+export const BUILTIN_CAMPAIGN_PLATFORMS = [
+  "youtube",
+  "instagram",
+  "tiktok",
+  "x",
+  "linkedin",
+  "threads",
+  "facebook",
+] as const;
+
+export type BuiltinCampaignPlatform = (typeof BUILTIN_CAMPAIGN_PLATFORMS)[number];
+
+export const CAMPAIGN_PLATFORMS = BUILTIN_CAMPAIGN_PLATFORMS;
+
+export const CAMPAIGN_PLATFORM_LABELS: Record<string, string> = {
+  youtube: "YouTube Shorts",
+  instagram: "Instagram Reels",
+  tiktok: "TikTok",
+  x: "X (Twitter)",
+  twitter: "X (Twitter)",
+  linkedin: "LinkedIn",
+  threads: "Threads",
+  facebook: "Facebook",
+};
+
+export function normalizeCampaignPlatform(platform: string): string {
+  const norm = (platform || "").trim().toLowerCase();
+  if (norm === "twitter") return "x";
+  return norm;
+}
+
+export function isValidCampaignPlatformSlug(platform: string): boolean {
+  const norm = normalizeCampaignPlatform(platform);
+  return /^[a-z0-9_-]{1,20}$/.test(norm);
+}
+
+export function getCampaignPlatformLabel(platform: string): string {
+  const norm = normalizeCampaignPlatform(platform);
+  return CAMPAIGN_PLATFORM_LABELS[norm] || platform;
+}
 
 export type ClipSocialContent = {
   id: string;
@@ -57,7 +112,7 @@ export type ClipSocialContent = {
   task_id: string;
   clip_id: string;
   campaign_id?: string | null;
-  provider: SocialProviderId;
+  provider: SocialProviderId | string;
   title?: string | null;
   caption?: string | null;
   hashtags: string[];
@@ -70,7 +125,7 @@ export type ClipSocialContent = {
   updated_at?: string | null;
 };
 
-export const PLACEHOLDER_RE = /\{\{\s*mention\.([a-z]+)\s*\}\}/g;
+export const PLACEHOLDER_RE = /\{\{\s*mention\.([a-z0-9_-]+)\s*\}\}/g;
 
 export function findPlaceholders(text: string): string[] {
   const matches = (text || "").match(PLACEHOLDER_RE);

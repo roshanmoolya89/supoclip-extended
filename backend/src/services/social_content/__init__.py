@@ -19,8 +19,14 @@ from .generation import (
     request_social_content_generation,
 )
 from .platforms import (
+    BUILTIN_CAMPAIGN_PLATFORMS,
+    FACEBOOK,
     GENERIC,
     INSTAGRAM,
+    LINKEDIN,
+    THREADS,
+    TIKTOK,
+    X_TWITTER,
     YOUTUBE,
     FittedContent,
     MentionResolution,
@@ -31,8 +37,10 @@ from .platforms import (
     fit_content,
     format_mention,
     get_platform,
+    is_valid_platform,
     mention_placeholder,
     normalize_handle,
+    normalize_platform_name,
     resolve_mentions,
 )
 

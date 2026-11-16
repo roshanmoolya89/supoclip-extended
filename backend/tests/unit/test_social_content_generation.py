@@ -15,6 +15,26 @@ from src.services.social_content.generation import (
 from src.services.social_content.platforms import MentionResolution
 
 
+def test_assemble_and_fit_content_for_expanded_platforms():
+    from src.services.social_content.platforms import get_platform
+    x_spec = get_platform("x")
+    assert x_spec.caption_max == 280
+    assert x_spec.title_max is None
+
+    linkedin_spec = get_platform("linkedin")
+    assert linkedin_spec.caption_max == 3000
+
+    threads_spec = get_platform("threads")
+    assert threads_spec.caption_max == 500
+
+    # Content fitting for X truncates if caption exceeds 280
+    copy = GeneratedPostCopy(title="Ignored on X", caption="X" * 300, hashtags=["tech"])
+    resolution = MentionResolution(mentions={}, texts=[], unresolved=[])
+    fitted = assemble_and_fit_content(copy, "x", {}, resolution)
+    assert len(fitted["caption"]) <= 280
+    assert fitted["title"] is None
+
+
 # ---------------------------------------------------------------------------
 # Rule Merging
 # ---------------------------------------------------------------------------
@@ -556,4 +576,93 @@ async def test_generate_for_task_falls_back_to_individual_on_batch_failure():
         assert mock_upsert.call_count == 2
         assert mock_batch.call_count == 1
         assert mock_individual.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_generate_for_task_tracks_and_saves_token_stats():
+    db = AsyncMock()
+    clips = [{"id": "c1"}, {"id": "c2"}]
+
+    async def fake_batch(batch, rules, prov, mentions, stats=None):
+        if stats is not None:
+            stats.llm_calls += 1
+            entry = stats.stages.setdefault("social_captions", {"calls": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0.0})
+            entry["calls"] += 1
+            entry["input_tokens"] += 450
+            entry["output_tokens"] += 120
+            entry["seconds"] += 0.8
+        from src.services.social_content.generation import ClipPostCopyItem
+        return [ClipPostCopyItem(clip_id=c["id"], title="T", caption="C", hashtags=[]) for c in batch]
+
+    service = SocialContentGenerationService(db, batch_generator=fake_batch)
+
+    task = {
+        "id": "t1",
+        "user_id": "u1",
+        "campaign_id": "camp1",
+        "creator_mentions_status": "completed",
+        "workflow": "series",
+        "workflow_plan": {"version": "wf-v1", "stats": {"llm_calls": 2, "stages": {"outline": {"calls": 1, "input_tokens": 500, "output_tokens": 100}}}},
+    }
+    campaign = {"id": "camp1", "platforms": ["youtube"], "rules": {}}
+
+    with (
+        patch("src.repositories.task_repository.TaskRepository.get_task_by_id", new_callable=AsyncMock, return_value=task),
+        patch("src.repositories.campaign_repository.CampaignRepository.get_campaign", new_callable=AsyncMock, return_value=campaign),
+        patch("src.repositories.clip_repository.ClipRepository.get_clips_by_task", new_callable=AsyncMock, return_value=clips),
+        patch("src.repositories.campaign_repository.CampaignRepository.upsert_clip_content", new_callable=AsyncMock, return_value={"id": "ok"}),
+        patch("src.repositories.task_repository.TaskRepository.save_workflow_plan", new_callable=AsyncMock) as mock_save_plan,
+    ):
+        result = await service.generate_for_task("t1")
+
+        assert result["status"] == "completed"
+        assert result["tokens"] == {"input_tokens": 450, "output_tokens": 120, "total_tokens": 570}
+        mock_save_plan.assert_awaited_once()
+        saved_plan = mock_save_plan.await_args.args[2]
+        assert saved_plan["stats"]["llm_calls"] == 3
+        assert saved_plan["stats"]["stages"]["social_captions"]["input_tokens"] == 450
+        assert saved_plan["stats"]["stages"]["social_captions"]["output_tokens"] == 120
+
+
+@pytest.mark.asyncio
+async def test_generate_for_clip_records_tokens():
+    db = AsyncMock()
+    clip = {"id": "c1", "task_id": "t1"}
+
+    async def fake_gen(clip, rules, prov, mentions, stats=None):
+        if stats is not None:
+            stats.llm_calls += 1
+            entry = stats.stages.setdefault("social_captions", {"calls": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0.0})
+            entry["calls"] += 1
+            entry["input_tokens"] += 200
+            entry["output_tokens"] += 80
+            entry["seconds"] += 0.4
+        return GeneratedPostCopy(title="T", caption="C", hashtags=[])
+
+    service = SocialContentGenerationService(db, generator=fake_gen)
+
+    task = {
+        "id": "t1",
+        "user_id": "u1",
+        "campaign_id": "camp1",
+        "creator_mentions_status": "completed",
+    }
+    campaign = {"id": "camp1", "platforms": ["youtube"], "rules": {}}
+
+    with (
+        patch("src.repositories.task_repository.TaskRepository.get_task_by_id", new_callable=AsyncMock, return_value=task),
+        patch("src.repositories.campaign_repository.CampaignRepository.get_campaign", new_callable=AsyncMock, return_value=campaign),
+        patch("src.repositories.clip_repository.ClipRepository.get_clip_by_id", new_callable=AsyncMock, return_value=clip),
+        patch("src.repositories.campaign_repository.CampaignRepository.upsert_clip_content", new_callable=AsyncMock, return_value={"id": "ok"}),
+        patch("src.repositories.task_repository.TaskRepository.save_workflow_plan", new_callable=AsyncMock) as mock_save_plan,
+    ):
+        result = await service.generate_for_clip("u1", task_id="t1", clip_id="c1", provider="youtube")
+
+        assert result["tokens"] == {"input_tokens": 200, "output_tokens": 80, "total_tokens": 280}
+        mock_save_plan.assert_awaited_once()
+        saved_plan = mock_save_plan.await_args.args[2]
+        assert saved_plan["stats"]["llm_calls"] == 1
+        assert saved_plan["stats"]["stages"]["social_captions"]["input_tokens"] == 200
+        assert saved_plan["stats"]["stages"]["social_captions"]["output_tokens"] == 80
+
 

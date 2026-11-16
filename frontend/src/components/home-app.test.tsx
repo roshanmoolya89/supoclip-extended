@@ -74,6 +74,7 @@ let preferenceSaves: unknown[];
 let settingsSaves: Array<{ createSettings: Record<string, unknown>; fontFamily?: string }>;
 let savedCreateSettings: unknown;
 let savedFontFamily: string;
+let testCampaigns: unknown[];
 let storage: Map<string, string>;
 
 beforeEach(() => {
@@ -89,6 +90,7 @@ beforeEach(() => {
   settingsSaves = [];
   savedCreateSettings = undefined;
   savedFontFamily = "TikTokSans-Regular";
+  testCampaigns = [];
   storage = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -110,6 +112,7 @@ beforeEach(() => {
       }
       return Response.json({ clipLength: savedClipLength, createSettings: savedCreateSettings, fontFamily: savedFontFamily });
     }
+    if (url.includes("/api/campaigns")) return Response.json({ campaigns: testCampaigns, default_id: null });
     if (url.includes("/api/tasks")) return Response.json({ tasks: [] });
     if (url.includes("/api/fonts")) return Response.json({ fonts: [] });
     if (url.includes("caption-templates")) return Response.json({ templates: [] });
@@ -800,5 +803,186 @@ describe("remembering settings between videos", () => {
     const last = settingsSaves[settingsSaves.length - 1];
     expect(last.createSettings).toMatchObject({ captionTemplate: "default", includeBroll: false, advanced: {} });
     expect(last.fontFamily).toBe("TikTokSans-Regular");
+  });
+});
+
+describe("campaigns and instructions workflow", () => {
+  const sampleCampaign = {
+    id: "camp-edutech-1",
+    user_id: "user-1",
+    name: "EduTech Masterclass",
+    description: "Tutorial clips with vertical fit and custom instructions",
+    is_default: false,
+    platforms: ["tiktok", "youtube"],
+    rules: {
+      video_rules: {
+        output_format: "vertical_fit",
+        clip_length: "short",
+        instructions: "Extract high-density tutorials only",
+        creator_overlay: "edutech_badge",
+      },
+      subtitle_rules: {
+        caption_template: "headline_bold",
+        font_family: "Inter",
+        font_size: 24,
+        font_color: "#00E5FF",
+      },
+      tone: "educational and crisp",
+    },
+    platform_overrides: {},
+    created_at: "2026-11-01T00:00:00Z",
+    updated_at: "2026-11-01T00:00:00Z",
+  };
+
+  it("applies campaign video and subtitle rules when selected in composer settings", async () => {
+    testCampaigns = [sampleCampaign];
+    await renderHome();
+
+    // Open campaign section in settings
+    openSection(/Caption campaign/);
+    expect(await screen.findByRole("radio", { name: /EduTech Masterclass/ })).toBeInTheDocument();
+
+    // Pick EduTech Masterclass
+    pick(/EduTech Masterclass/);
+
+    // Verify settings chip reflects vertical_fit and short length
+    expect(settingsChip()).toHaveTextContent(/Vertical Fit|Fit|Short/i);
+
+    // Verify active campaign notice appears under the URL bar
+    expect(screen.getByText(/Caption campaign active/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /\+ Instructions/i })).toBeInTheDocument();
+
+    // Submit task
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+
+    expect(body.campaign_id).toBe("camp-edutech-1");
+    expect(body.output_format).toBe("vertical_fit");
+    expect(body.clip_length).toBe("short");
+    expect(body.caption_template).toBe("headline_bold");
+    expect(body.font_options).toEqual({
+      font_family: "Inter",
+      font_size: 24,
+      font_color: "#00E5FF",
+    });
+  });
+
+  it("opens instructions from the active campaign guidance and passes user instructions in payload", async () => {
+    testCampaigns = [sampleCampaign];
+    await renderHome();
+
+    // Select campaign
+    openSection(/Caption campaign/);
+    pick(/EduTech Masterclass/);
+
+    // Click + Instructions button on guidance bar
+    const instructionsToggle = screen.getByRole("button", { name: /\+ Instructions/i });
+    fireEvent.click(instructionsToggle);
+
+    // Fill user custom instructions
+    const instructionsInput = await screen.findByPlaceholderText(/Anything specific/i);
+    fireEvent.change(instructionsInput, {
+      target: { value: "Prioritize formulas and diagram explanations." },
+    });
+
+    // Submit
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+
+    expect(body.campaign_id).toBe("camp-edutech-1");
+    expect(body.instructions).toBe("Prioritize formulas and diagram explanations.");
+  });
+
+  it("allows switching back to No campaign and submits campaign_id as null", async () => {
+    testCampaigns = [sampleCampaign];
+    await renderHome();
+
+    openSection(/Caption campaign/);
+    pick(/EduTech Masterclass/);
+
+    // Deselect back to No campaign
+    pick(/No campaign/);
+
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+
+    expect(body.campaign_id).toBeNull();
+  });
+
+  it("locks length, captions, and framing options as a preset when a campaign is active", async () => {
+    testCampaigns = [sampleCampaign];
+    await renderHome();
+
+    openSection(/Caption campaign/);
+    pick(/EduTech Masterclass/);
+
+    // Check Length section
+    openSection(/Clip length/);
+    expect(screen.getAllByText(/Preset by "EduTech Masterclass"/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("radio", { name: /^Short \(15/i })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /^Long \(1/i })).toBeDisabled();
+
+    // Check Captions section
+    openSection(/Captions/);
+    expect(screen.getAllByText(/Preset by "EduTech Masterclass"/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("switch", { name: /Captions/i })).toBeDisabled();
+
+    // Check Framing section
+    openSection(/Framing/);
+    expect(screen.getAllByText(/Preset by "EduTech Masterclass"/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("radio", { name: /Auto 9:16/i })).toBeDisabled();
+
+    // Switching back to No campaign unlocks them
+    openSection(/Caption campaign/);
+    pick(/No campaign/);
+
+    openSection(/Clip length/);
+    expect(screen.queryByText(/Preset by "EduTech Masterclass"/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Short \(15/i })).not.toBeDisabled();
+
+    openSection(/Framing/);
+    expect(screen.getByRole("radio", { name: /Auto 9:16/i })).not.toBeDisabled();
+  });
+
+  it("applies system defaults when a campaign has empty or omitted video/subtitle rules", async () => {
+    const minimalCampaign = {
+      id: "camp-minimal-1",
+      user_id: "user-1",
+      name: "Minimalist Brand",
+      description: "Only copy rules, no video or subtitle overrides",
+      is_default: false,
+      platforms: ["tiktok"],
+      rules: {
+        tone: "minimal",
+      },
+      platform_overrides: {},
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-01T00:00:00Z",
+    };
+
+    testCampaigns = [minimalCampaign];
+    await renderHome();
+
+    openSection(/Caption campaign/);
+    pick(/Minimalist Brand/);
+
+    // Preset notice is displayed
+    openSection(/Clip length/);
+    expect(screen.getAllByText(/Preset by "Minimalist Brand"/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("radio", { name: /^Auto length/i })).toBeDisabled();
+
+    // Submit and verify system defaults were applied cleanly
+    fireEvent.change(urlInput(), { target: { value: LINK } });
+    const body = await submit("Generate clips");
+
+    expect(body.campaign_id).toBe("camp-minimal-1");
+    expect(body.output_format).toBe("vertical");
+    expect(body.clip_length).toBe("auto");
+    expect(body.caption_template).toBe("default");
+    expect(body.font_options).toEqual({
+      font_family: null,
+      font_size: null,
+      font_color: null,
+    });
   });
 });

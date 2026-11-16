@@ -309,18 +309,34 @@ def assemble_and_fit_content(
 # ---------------------------------------------------------------------------
 # Default LLM Generator
 # ---------------------------------------------------------------------------
+async def _invoke_generator(
+    gen: Callable[..., Any],
+    *args: Any,
+    stats: Optional[Any] = None,
+) -> Any:
+    """Invoke generator, passing stats keyword argument if accepted."""
+    if stats is not None:
+        try:
+            return await gen(*args, stats=stats)
+        except TypeError:
+            pass
+    return await gen(*args)
+
+
 async def generate_post_copy(
     clip: Dict[str, Any],
     merged_rules: Dict[str, Any],
     provider: str,
     mention_tokens: List[str],
+    *,
+    stats: Optional[Any] = None,
 ) -> GeneratedPostCopy:
     """Ask configured LLM for structured post copy."""
     from ...workflows import llm
 
     prompt = build_generation_prompt(clip, merged_rules, provider, mention_tokens)
     agent = llm.build_agent(GeneratedPostCopy, POST_COPY_SYSTEM_PROMPT, structural=False)
-    result = await llm.run(agent, prompt, timeout=60)
+    result = await llm.run(agent, prompt, timeout=60, stats=stats, stage="social_captions")
     return result.output
 
 
@@ -329,13 +345,15 @@ async def generate_batch_post_copy(
     merged_rules: Dict[str, Any],
     provider: str,
     mention_tokens: List[str],
+    *,
+    stats: Optional[Any] = None,
 ) -> List[ClipPostCopyItem]:
     """Ask configured LLM for structured post copy for a batch of up to 5 clips."""
     from ...workflows import llm
 
     prompt = build_batch_generation_prompt(clips, merged_rules, provider, mention_tokens)
     agent = llm.build_agent(BatchGeneratedPostCopy, BATCH_POST_COPY_SYSTEM_PROMPT, structural=False)
-    result = await llm.run(agent, prompt, timeout=120)
+    result = await llm.run(agent, prompt, timeout=120, stats=stats, stage="social_captions")
     return result.output.clips
 
 
@@ -357,12 +375,64 @@ class SocialContentGenerationService:
             else (generate_batch_post_copy if generator is generate_post_copy else None)
         )
 
+    async def _merge_and_save_task_stats(self, task_id: str, stats: Any) -> Dict[str, Any]:
+        """Merge caption generation token stats into tasks.workflow_plan.stats."""
+        task = await TaskRepository.get_task_by_id(self.db, task_id)
+        if not task:
+            return {}
+        plan = task.get("workflow_plan")
+        if not isinstance(plan, dict):
+            plan = {
+                "version": "wf-v1",
+                "workflow": task.get("workflow") or "highlights",
+            }
+        else:
+            plan = dict(plan)
+
+        plan_stats = plan.get("stats")
+        if not isinstance(plan_stats, dict):
+            plan_stats = {
+                "llm_calls": 0,
+                "repairs": 0,
+                "critique_fixes": 0,
+                "stages": {},
+            }
+        else:
+            plan_stats = dict(plan_stats)
+
+        caption_calls = getattr(stats, "llm_calls", 0)
+        plan_stats["llm_calls"] = int(plan_stats.get("llm_calls", 0) or 0) + caption_calls
+
+        stages = dict(plan_stats.get("stages") or {})
+        existing_captions = dict(
+            stages.get("social_captions")
+            or {"calls": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0.0}
+        )
+
+        caption_stage = getattr(stats, "stages", {}).get("social_captions") or {}
+        existing_captions["calls"] = int(existing_captions.get("calls", 0) or 0) + int(caption_stage.get("calls", 0) or 0)
+        existing_captions["failed"] = int(existing_captions.get("failed", 0) or 0) + int(caption_stage.get("failed", 0) or 0)
+        existing_captions["input_tokens"] = int(existing_captions.get("input_tokens", 0) or 0) + int(caption_stage.get("input_tokens", 0) or 0)
+        existing_captions["output_tokens"] = int(existing_captions.get("output_tokens", 0) or 0) + int(caption_stage.get("output_tokens", 0) or 0)
+        existing_captions["seconds"] = round(
+            float(existing_captions.get("seconds", 0.0) or 0.0) + float(caption_stage.get("seconds", 0.0) or 0.0), 2
+        )
+
+        stages["social_captions"] = existing_captions
+        plan_stats["stages"] = stages
+        plan["stats"] = plan_stats
+
+        await TaskRepository.save_workflow_plan(self.db, task_id, plan)
+        return plan_stats
+
     async def generate_clip_content(
         self,
         task: Dict[str, Any],
         clip: Dict[str, Any],
         campaign: Dict[str, Any],
         provider: str,
+        *,
+        stats: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Generate, fit, and persist social content for one clip × platform."""
         rules = campaign.get("rules") or {}
@@ -372,7 +442,7 @@ class SocialContentGenerationService:
         creators = (task.get("creator_mentions") or {}).get("creators") or []
         resolution = resolve_mentions(provider, creators)
 
-        copy = await self.generator(clip, merged_rules, provider, resolution.texts)
+        copy = await _invoke_generator(self.generator, clip, merged_rules, provider, resolution.texts, stats=stats)
         fitted = assemble_and_fit_content(copy, provider, merged_rules, resolution)
 
         return await CampaignRepository.upsert_clip_content(
@@ -402,8 +472,31 @@ class SocialContentGenerationService:
         task = await TaskRepository.get_task_by_id(self.db, task_id)
         if not task or task.get("user_id") != user_id:
             raise ValueError("Task not found or unauthorized")
-        if not task.get("campaign_id"):
-            raise ValueError("No campaign attached to this task")
+        campaign = None
+        if task.get("campaign_id"):
+            campaign = await CampaignRepository.get_campaign(
+                self.db, user_id, task["campaign_id"]
+            )
+        if not campaign:
+            default_camp = await CampaignRepository.get_default_campaign(self.db, user_id)
+            if default_camp:
+                campaign = default_camp
+                try:
+                    await TaskRepository.update_task_fields(self.db, task_id, campaign_id=default_camp["id"])
+                except Exception:
+                    pass
+        if not campaign:
+            campaign = {
+                "id": None,
+                "name": "Standard Social",
+                "platforms": list(SUPPORTED_PROVIDERS),
+                "rules": {
+                    "tone": "engaging and crisp",
+                    "caption_structure": "Hook the viewer with an intriguing question or statement. Deliver the key takeaway or best quote from the clip. Include an engaging prompt.",
+                    "hashtag_rules": {"max_count": 5},
+                },
+                "platform_overrides": {},
+            }
 
         # If mentions have not been extracted yet, extract them first
         if task.get("creator_mentions_status") not in ("completed", "skipped", "failed"):
@@ -412,17 +505,22 @@ class SocialContentGenerationService:
             task = await TaskRepository.get_task_by_id(self.db, task_id)
             assert task is not None
 
-        campaign = await CampaignRepository.get_campaign(
-            self.db, user_id, task["campaign_id"]
-        )
-        if not campaign:
-            raise ValueError("Campaign not found")
-
         clip = await ClipRepository.get_clip_by_id(self.db, clip_id)
         if not clip or clip.get("task_id") != task_id:
             raise ValueError("Clip not found on this task")
 
-        return await self.generate_clip_content(task, clip, campaign, provider)
+        from ...workflows import llm
+        clip_stats = llm.PlanStats()
+        content = await self.generate_clip_content(task, clip, campaign, provider, stats=clip_stats)
+        if clip_stats.llm_calls > 0:
+            await self._merge_and_save_task_stats(task_id, clip_stats)
+            caption_stage = clip_stats.stages.get("social_captions") or {}
+            content["tokens"] = {
+                "input_tokens": caption_stage.get("input_tokens", 0),
+                "output_tokens": caption_stage.get("output_tokens", 0),
+                "total_tokens": caption_stage.get("input_tokens", 0) + caption_stage.get("output_tokens", 0),
+            }
+        return content
 
     async def generate_for_task(
         self,
@@ -436,9 +534,6 @@ class SocialContentGenerationService:
         task = await TaskRepository.get_task_by_id(self.db, task_id)
         if not task:
             return {"status": "missing", "task_id": task_id}
-        if not task.get("campaign_id"):
-            logger.info("Task %s has no campaign; skipping social content generation", task_id)
-            return {"status": "skipped", "task_id": task_id, "reason": "no_campaign"}
 
         # Extract mentions if not yet done
         if task.get("creator_mentions_status") not in ("completed", "skipped", "failed"):
@@ -447,19 +542,38 @@ class SocialContentGenerationService:
             task = await TaskRepository.get_task_by_id(self.db, task_id)
             assert task is not None
 
-        campaign = await CampaignRepository.get_campaign(
-            self.db, task["user_id"], task["campaign_id"]
-        )
+        campaign = None
+        if task.get("campaign_id"):
+            campaign = await CampaignRepository.get_campaign(
+                self.db, task["user_id"], task["campaign_id"]
+            )
         if not campaign:
-            logger.warning("Campaign %s not found for task %s", task.get("campaign_id"), task_id)
-            return {"status": "failed", "task_id": task_id, "reason": "campaign_not_found"}
+            default_camp = await CampaignRepository.get_default_campaign(self.db, task["user_id"])
+            if default_camp:
+                campaign = default_camp
+                try:
+                    await TaskRepository.update_task_fields(self.db, task_id, campaign_id=default_camp["id"])
+                except Exception:
+                    pass
+        if not campaign:
+            campaign = {
+                "id": None,
+                "name": "Standard Social",
+                "platforms": list(SUPPORTED_PROVIDERS),
+                "rules": {
+                    "tone": "engaging and crisp",
+                    "caption_structure": "Hook the viewer with an intriguing question or statement. Deliver the key takeaway or best quote from the clip. Include an engaging prompt.",
+                    "hashtag_rules": {"max_count": 5},
+                },
+                "platform_overrides": {},
+            }
 
         if provider:
             target_providers = [provider]
         else:
             campaign_platforms = campaign.get("platforms") or []
             target_providers = (
-                [p for p in campaign_platforms if p in SUPPORTED_PROVIDERS]
+                list(campaign_platforms)
                 if campaign_platforms
                 else list(SUPPORTED_PROVIDERS)
             )
@@ -480,6 +594,9 @@ class SocialContentGenerationService:
             )
             for row in rows:
                 existing_content[(row["clip_id"], row["provider"])] = row
+
+        from ...workflows import llm
+        task_stats = llm.PlanStats()
 
         generated_count = 0
         rules = campaign.get("rules") or {}
@@ -509,14 +626,24 @@ class SocialContentGenerationService:
 
                 if len(batch) > 1 and self.batch_generator is not None:
                     try:
-                        items = await self.batch_generator(
-                            batch, merged_rules, prov, resolution.texts
+                        items = await _invoke_generator(
+                            self.batch_generator,
+                            batch,
+                            merged_rules,
+                            prov,
+                            resolution.texts,
+                            stats=task_stats,
                         )
                         item_map = {item.clip_id: item for item in items}
                         for clip in batch:
                             item = item_map.get(clip["id"])
                             if item:
                                 copy = GeneratedPostCopy(
+                                    title=item.title,
+                                    caption=item.caption,
+                                    hashtags=item.hashtags,
+                                    warnings=item.warnings,
+                                ) if hasattr(item, "warnings") else GeneratedPostCopy(
                                     title=item.title,
                                     caption=item.caption,
                                     hashtags=item.hashtags,
@@ -551,7 +678,7 @@ class SocialContentGenerationService:
                     if clip["id"] in handled_ids:
                         continue
                     try:
-                        await self.generate_clip_content(task, clip, campaign, prov)
+                        await self.generate_clip_content(task, clip, campaign, prov, stats=task_stats)
                         generated_count += 1
                     except Exception as exc:
                         logger.warning(
@@ -562,13 +689,24 @@ class SocialContentGenerationService:
                             type(exc).__name__,
                         )
 
-        return {
+        if task_stats.llm_calls > 0:
+            await self._merge_and_save_task_stats(task_id, task_stats)
+
+        caption_stage = task_stats.stages.get("social_captions") or {}
+        res = {
             "status": "completed",
             "task_id": task_id,
             "generated_count": generated_count,
             "clips_count": len(clips),
             "target_providers": target_providers,
         }
+        if task_stats.llm_calls > 0:
+            res["tokens"] = {
+                "input_tokens": caption_stage.get("input_tokens", 0),
+                "output_tokens": caption_stage.get("output_tokens", 0),
+                "total_tokens": caption_stage.get("input_tokens", 0) + caption_stage.get("output_tokens", 0),
+            }
+        return res
 
 
 # ---------------------------------------------------------------------------
@@ -608,7 +746,7 @@ async def request_social_content_generation(
     from ...workers.job_queue import DuplicateJobError, JobQueue
 
     task = await TaskRepository.get_task_by_id(db, task_id)
-    if not task or not task.get("campaign_id"):
+    if not task:
         return False
 
     job_id = f"social_content:{task_id}"

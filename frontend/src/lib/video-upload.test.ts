@@ -78,6 +78,31 @@ describe("S3 video uploads", () => {
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/upload/abort")).toBe(false);
   });
 
+  it("falls back to /api/upload proxy when direct upload fails with a network or CORS error", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/upload/authorization") {
+        return Response.json({
+          directUpload: true,
+          uploadUrl: "http://localhost:8000/upload",
+          headers: { "x-supoclip-user-id": "user-1" },
+        });
+      }
+      if (url === "http://localhost:8000/upload") {
+        throw new TypeError("Failed to fetch");
+      }
+      if (url === "/api/upload") {
+        return Response.json({ video_path: "upload://proxy-fallback.mp4" });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const file = new File(["test-content"], "clip.mp4", { type: "video/mp4" });
+    const result = await uploadVideoFile(file);
+    expect(result).toBe("upload://proxy-fallback.mp4");
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8000/upload", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("/api/upload", expect.anything());
+  });
 });
 
 describe("supported video source URLs", () => {
