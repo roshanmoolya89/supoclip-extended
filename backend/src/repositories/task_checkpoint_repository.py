@@ -34,6 +34,14 @@ class TaskCheckpointRepository:
         return result.scalar_one_or_none() or {}
 
     @staticmethod
+    async def get_by_task_id(db: AsyncSession, task_id: str) -> dict[str, Any]:
+        result = await db.execute(text("""
+            SELECT payload FROM task_processing_checkpoints
+            WHERE task_id = :task_id
+        """), {"task_id": task_id})
+        return result.scalar_one_or_none() or {}
+
+    @staticmethod
     async def save(db: AsyncSession, task_id: str, input_key: str,
                    patch: dict[str, Any]) -> None:
         result = await db.execute(text("""

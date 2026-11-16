@@ -14,6 +14,7 @@
     "disableShare": "Falha ao desativar o link de compartilhamento",
     "downloadAll": "Não foi possível baixar os clipes. Tente novamente.",
     "downloadTranscripts": "Não foi possível baixar as transcrições. Tente novamente.",
+    "downloadCampaignPackage": "Não foi possível baixar o pacote da campanha. Tente novamente.",
     "createTask": "Não foi possível iniciar a nova geração"
   },
   "alreadyProcessing": "Este vídeo já está sendo processado.",
@@ -39,6 +40,14 @@
   "editTitle": "Editar título",
   "clipsTotal": "{count, plural, one {# clipe} other {# clipes}} · {duration} no total",
   "outputLength": "{duration} no total",
+  "tokenUsage": {
+    "indicator": "{count} tokens",
+    "tooltipTitle": "Gasto de tokens",
+    "inputTokens": "Entrada de prompt: {count}",
+    "outputTokens": "Saída gerada: {count}",
+    "llmCalls": "{count, plural, one {# chamada de IA} other {# chamadas de IA}}",
+    "stagesTitle": "Detalhamento por etapa:"
+  },
   "readOnly": "Visualização somente leitura da geração de outra conta.",
   "cancel": "Cancelar",
   "retryGeneration": "Tentar geração novamente",
@@ -73,6 +82,8 @@
   "downloadFormat": "Formato do download",
   "downloadAll": "Baixar todos",
   "downloadAllHint": "Baixe todos os clipes em um ZIP com os arquivos originais",
+  "downloadCampaignPackage": "Pacote da campanha",
+  "downloadCampaignPackageHint": "Baixe todos os clipes empacotados com legendas por plataforma, metadados e transcrições em um ZIP",
   "downloadTranscripts": "Baixar transcrições",
   "downloadTranscriptsHint": "Baixe todas as transcrições em um ZIP com arquivos de texto",
   "preparingDownload": "Preparando…",
@@ -291,5 +302,15 @@
       "bumps": "Alguns solavancos pelo caminho. Estamos resolvendo—só mais um pouquinho de tempo.",
       "slower": "As coisas estão um pouco mais lentas que o normal. Seguimos trabalhando."
     }
-  }
+  },
+  "generateMoreClips": "Gerar mais clipes",
+  "generateMoreClipsHint": "Peça à IA para encontrar clipes independentes adicionais deste vídeo",
+  "generateMoreDialogTitle": "Gerar mais clipes do vídeo",
+  "generateMoreDialogDescription": "A IA analisará a transcrição e os clipes existentes para verificar se mais clipes independentes podem ser extraídos.",
+  "generateMorePromptLabel": "Focar em momentos ou diálogos específicos (opcional)",
+  "generateMorePromptPlaceholder": "ex.: Focar na discussão sobre preços, ou buscar reações engraçadas...",
+  "checkAndGenerate": "Encontrar e gerar clipes",
+  "analyzingForClips": "Analisando o vídeo em busca de mais clipes…",
+  "noMoreClipsTitle": "Não foi possível gerar mais clipes",
+  "generatedMoreSuccess": "{count, plural, one {# novo clipe gerado} other {# novos clipes gerados}} com sucesso!"
 }

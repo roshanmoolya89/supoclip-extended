@@ -14,6 +14,7 @@
     "disableShare": "Gagal menonaktifkan tautan berbagi",
     "downloadAll": "Tidak dapat mengunduh klip. Silakan coba lagi.",
     "downloadTranscripts": "Tidak dapat mengunduh transkrip. Silakan coba lagi.",
+    "downloadCampaignPackage": "Tidak dapat mengunduh paket kampanye. Silakan coba lagi.",
     "createTask": "Tidak bisa memulai generasi baru"
   },
   "alreadyProcessing": "Video ini sedang diproses.",
@@ -39,6 +40,14 @@
   "editTitle": "Edit judul",
   "clipsTotal": "{count, plural, one {# clip} other {# clip}} · total {duration}",
   "outputLength": "Total {duration}",
+  "tokenUsage": {
+    "indicator": "{count} token",
+    "tooltipTitle": "Pengeluaran Token",
+    "inputTokens": "Input prompt: {count}",
+    "outputTokens": "Output generasi: {count}",
+    "llmCalls": "{count} panggilan AI",
+    "stagesTitle": "Rincian per tahap:"
+  },
   "readOnly": "Tampilan baca-saja dari generasi akun lain.",
   "cancel": "Batal",
   "retryGeneration": "Coba pembuatan lagi",
@@ -73,6 +82,8 @@
   "downloadFormat": "Format unduhan",
   "downloadAll": "Unduh semua",
   "downloadAllHint": "Unduh semua klip sebagai ZIP berisi file asli",
+  "downloadCampaignPackage": "Paket kampanye",
+  "downloadCampaignPackageHint": "Unduh semua klip beserta teks platform, metadata, dan transkrip sebagai ZIP",
   "downloadTranscripts": "Unduh transkrip",
   "downloadTranscriptsHint": "Unduh semua transkrip klip sebagai ZIP berisi file teks",
   "preparingDownload": "Menyiapkan…",
@@ -291,5 +302,15 @@
       "bumps": "Ada beberapa rintangan di perjalanan. Sedang kami atasi—butuh sedikit waktu lagi.",
       "slower": "Prosesnya sedikit lebih lambat dari biasanya. Kami masih mengerjakannya."
     }
-  }
+  },
+  "generateMoreClips": "Buat lebih banyak klip",
+  "generateMoreClipsHint": "Minta AI menemukan klip mandiri tambahan dari video ini",
+  "generateMoreDialogTitle": "Buat lebih banyak klip dari video",
+  "generateMoreDialogDescription": "AI akan memeriksa transkrip video dan klip yang sudah ada untuk melihat apakah klip tambahan dapat diekstrak.",
+  "generateMorePromptLabel": "Fokus pada momen atau dialog tertentu (opsional)",
+  "generateMorePromptPlaceholder": "mis., Fokus pada pembahasan harga, atau cari reaksi lucu...",
+  "checkAndGenerate": "Cari & buat klip",
+  "analyzingForClips": "Menganalisis video untuk mencari klip tambahan…",
+  "noMoreClipsTitle": "Tidak ada klip tambahan yang dapat dibuat",
+  "generatedMoreSuccess": "Berhasil membuat {count, plural, one {# klip baru} other {# klip baru}}!"
 }

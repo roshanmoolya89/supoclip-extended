@@ -182,6 +182,38 @@ describe("task page workflows", () => {
     click.mockRestore();
   });
 
+  it("downloads campaign package as one ZIP with platform copy", async () => {
+    serve(task({ campaign_id: "camp-1" }), [clip(1), clip(2)]);
+    const served = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input) === "/api/tasks/task-1/campaign-export/zip/preflight"
+        ? Response.json({
+            filename: "founder-interview-campaign-package.zip",
+            clip_count: 2,
+            total_bytes: 5000,
+            has_campaign_content: true,
+          })
+        : served(input, init)
+    );
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this.getAttribute("href") ?? "");
+    });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Campaign package" }));
+
+    await waitFor(() =>
+      expect(clicked).toEqual(["/api/tasks/task-1/campaign-export/zip"])
+    );
+    expect(
+      vi.mocked(fetch).mock.calls.filter(([url]) =>
+        String(url).includes("/campaign-export/zip")
+      )
+    ).toHaveLength(1);
+    click.mockRestore();
+  });
+
   it("keeps sorting next to the ZIP download for highlights", async () => {
     serve(task(), [clip(1, { virality_score: 70 }), clip(2, { virality_score: 90 })]);
     renderPage();
@@ -339,5 +371,30 @@ describe("task page workflows", () => {
       workflow: "topic",
       workflow_options: { topic: "pricing" },
     });
+  });
+
+  it("displays token expenditure indicator when stats are present", async () => {
+    serve(task({
+      workflow: "series",
+      workflow_plan: {
+        version: "wf-v1",
+        workflow: "series",
+        title: "Token Test",
+        parts: [{ part_number: 1, title: "Part 1" }],
+        stats: {
+          llm_calls: 3,
+          stages: {
+            outline: { calls: 1, input_tokens: 3000, output_tokens: 1000 },
+            series_draft: { calls: 2, input_tokens: 6000, output_tokens: 2000 },
+          },
+        },
+      },
+    }), [clip(1, { workflow_role: "part", part_number: 1 })]);
+    renderPage();
+
+    const indicator = await screen.findByRole("button", { name: "Token Expenditure" });
+    expect(indicator).toBeInTheDocument();
+    // 3000+1000 + 6000+2000 = 12000 tokens -> formatted as 12k tokens
+    expect(indicator).toHaveTextContent("12k tokens");
   });
 });

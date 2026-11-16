@@ -14,6 +14,7 @@
     "disableShare": "Failed to disable share link",
     "downloadAll": "Could not download the clips. Please try again.",
     "downloadTranscripts": "Could not download the transcripts. Please try again.",
+    "downloadCampaignPackage": "Could not download the campaign package. Please try again.",
     "createTask": "Couldn't start the new generation"
   },
   "alreadyProcessing": "This video is already being processed.",
@@ -39,6 +40,14 @@
   "editTitle": "Edit title",
   "clipsTotal": "{count, plural, one {# clip} other {# clips}} · {duration} total",
   "outputLength": "{duration} total",
+  "tokenUsage": {
+    "indicator": "{count} tokens",
+    "tooltipTitle": "Token Expenditure",
+    "inputTokens": "Prompt input: {count}",
+    "outputTokens": "Generation output: {count}",
+    "llmCalls": "{count, plural, one {# AI call} other {# AI calls}}",
+    "stagesTitle": "Breakdown by stage:"
+  },
   "readOnly": "Read-only view of another account's generation.",
   "cancel": "Cancel",
   "retryGeneration": "Retry generation",
@@ -73,6 +82,8 @@
   "downloadFormat": "Download format",
   "downloadAll": "Download all",
   "downloadAllHint": "Download every clip as a ZIP of the original files",
+  "downloadCampaignPackage": "Campaign package",
+  "downloadCampaignPackageHint": "Download all clips packaged with platform captions, metadata, and transcripts as a ZIP",
   "downloadTranscripts": "Download transcripts",
   "downloadTranscriptsHint": "Download every clip transcript as a ZIP of text files",
   "preparingDownload": "Preparing…",
@@ -291,5 +302,15 @@
       "bumps": "A few bumps along the way. We're working through them—just a little more time.",
       "slower": "Things are moving a bit slower than usual. We're still on it."
     }
-  }
+  },
+  "generateMoreClips": "Generate more clips",
+  "generateMoreClipsHint": "Ask AI to find additional standalone clips from this video",
+  "generateMoreDialogTitle": "Generate more clips from video",
+  "generateMoreDialogDescription": "The AI will inspect the video transcript and your existing clips to see if more standalone clips can be extracted.",
+  "generateMorePromptLabel": "Focus on specific moments or dialogue (optional)",
+  "generateMorePromptPlaceholder": "e.g., Focus on the discussion about pricing, or look for funny reactions...",
+  "checkAndGenerate": "Find & generate clips",
+  "analyzingForClips": "Analyzing video for more clips…",
+  "noMoreClipsTitle": "No more clips could be generated",
+  "generatedMoreSuccess": "Successfully generated {count, plural, one {# new clip} other {# new clips}}!"
 }

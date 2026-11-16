@@ -8,6 +8,7 @@ import {
   Play, Scissors, Share2, Star, Trash2, TrendingUp,
 } from "lucide-react";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
+import { ClipSocialCopy } from "@/components/app/clip-social-copy";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
 import { Button } from "@/components/ui/button";
@@ -238,21 +239,21 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
 
   return (
     <Dialog open={clip !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[92dvh] max-w-5xl gap-0 overflow-hidden p-0 md:grid-cols-[auto_1fr]">
+      <DialogContent className="h-[92dvh] md:h-[min(92dvh,760px)] max-h-[92dvh] max-w-5xl gap-0 overflow-hidden p-0 grid-cols-1 grid-rows-[auto_1fr] md:grid-cols-[auto_1fr] md:grid-rows-1">
         {clip && (
           <>
-            <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4">
+            <div className="relative flex items-center justify-center bg-stone-950 p-3 md:p-4 md:h-full">
               <DynamicVideoPlayer key={clip.id} src={getClipUrl(clip.video_url, clip.filename)} autoPlay className="h-[min(58dvh,560px)]! md:h-[min(80dvh,640px)]!" />
             </div>
-            <div className="flex min-h-0 flex-col overflow-y-auto">
-              <div className="flex items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
+            <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b px-5 py-3 pr-12 text-xs text-muted-foreground">
                 <span className="tabular-nums">{t("position", { current: index + 1, total })}</span>
                 <div className="flex items-center gap-1">
                   <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(-1)} aria-label={t("previous")}><ChevronLeft className="size-4" /></Button>
                   <Button size="icon-sm" variant="ghost" onClick={() => onNavigate(1)} aria-label={t("next")}><ChevronRight className="size-4" /></Button>
                 </div>
               </div>
-              <div className="space-y-5 p-5">
+              <div className="min-h-0 flex-1 overflow-y-auto space-y-5 p-5">
                 <div>
                   {isPart(clip) && (
                     <p className="mb-1 text-xs font-medium tabular-nums text-muted-foreground">
@@ -312,10 +313,12 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                   </section>
                 )}
 
+                {taskId && <ClipSocialCopy taskId={taskId} clipId={clip.id} />}
+
                 {clip.text && <TranscriptPreview text={clip.text} clipTitle={clipTitle(clip, t)} />}
                 {children}
               </div>
-              <div className="mt-auto flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3">
+              <div className="shrink-0 flex flex-wrap items-center gap-2 border-t bg-muted/30 px-5 py-3">
                 <Button size="sm" onClick={onDownload} disabled={busy}>
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
                 </Button>
@@ -327,7 +330,8 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                 {actions}
                 {onDelete && (
                   <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}>
-                    <Trash2 className="size-4" />{t("delete")}
+                    <Trash2 className="size-4" />
+                    {t("delete")}
                   </Button>
                 )}
               </div>

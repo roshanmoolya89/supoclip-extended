@@ -10,7 +10,7 @@ import { useTaskProgress } from "@/hooks/use-task-progress";
 import { StatusBadge, ACTIVE_TASK_STATUSES } from "@/components/app/status-badge";
 import { getClipUrl, requestAction, EXPORT_PRESETS } from "@/lib/clip-actions";
 import { clipExportFilePath, pollClipExport, triggerFileDownload } from "@/lib/clip-export";
-import { downloadAllClips, downloadAllTranscripts } from "@/lib/clip-archive";
+import { downloadAllClips, downloadAllTranscripts, downloadCampaignArchive } from "@/lib/clip-archive";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { taskPathFromCreate } from "@/lib/task-create";
@@ -55,11 +55,13 @@ import {
   Loader2,
   MessageSquareText,
   MoreHorizontal,
+  Package,
   PauseCircle,
   RotateCcw,
   Send,
   Settings2,
   Share2,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -69,6 +71,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import Link from "next/link";
 import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
 import { MatrixReviewDialog } from "@/components/app/matrix-review-dialog";
+import { GenerateMoreClipsDialog } from "@/components/app/generate-more-clips-dialog";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { HeroClipView } from "@/components/app/hero-clip-view";
 import { DownloadAllButton } from "@/components/app/download-all-button";
@@ -80,6 +83,7 @@ import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind, type VideoSource
 import { cn } from "@/lib/utils";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { ClipPostList, ClipPublishButton, useSocialPostToasts } from "@/components/clip-publisher";
+import { TokenIndicator } from "@/components/token-indicator";
 import {
   ACTIVE_POST_STATUSES,
   type SocialConnection,
@@ -238,6 +242,7 @@ export default function TaskPage() {
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>([]);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [matrixOpen, setMatrixOpen] = useState(false);
+  const [generateMoreOpen, setGenerateMoreOpen] = useState(false);
 
   // null means "use the caption template's own value" — mirrors the create form's contract.
   const [projectFontFamily, setProjectFontFamily] = useState<string | null>(null);
@@ -289,6 +294,7 @@ export default function TaskPage() {
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [isDownloadingTranscripts, setIsDownloadingTranscripts] = useState(false);
+  const [isDownloadingCampaign, setIsDownloadingCampaign] = useState(false);
 
   const taskApiUrl = "/api/tasks";
 
@@ -747,6 +753,24 @@ export default function TaskPage() {
     }
   };
 
+  const handleDownloadCampaignPackage = async () => {
+    if (!task?.id || isDownloadingCampaign) return;
+    setIsDownloadingCampaign(true);
+    try {
+      await downloadCampaignArchive({
+        taskApiUrl,
+        taskId: task.id,
+        readError: (response) => buildSupportError(response, t("errors.downloadCampaignPackage")),
+        fallbackMessage: t("errors.downloadCampaignPackage"),
+      });
+      if (session?.user?.id) void trackClipExport({ userId: session.user.id, surface: "task", format: "campaign_zip" });
+    } catch (downloadError) {
+      toast.error(downloadError instanceof Error ? downloadError.message : t("errors.downloadCampaignPackage"));
+    } finally {
+      setIsDownloadingCampaign(false);
+    }
+  };
+
   const handleResume = () => {
     if (!task) return;
     void runAction("retry", async () => {
@@ -992,6 +1016,7 @@ export default function TaskPage() {
                     : t("outputLength", { duration: formatDuration(totalSeconds) })}
                 </span>
               )}
+              <TokenIndicator plan={plan} locale={locale} />
               {instructions && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -1169,7 +1194,26 @@ export default function TaskPage() {
                   ))}
                 </div>
               ) : <span />}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {task?.status === "completed" && !readOnly && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setGenerateMoreOpen(true)}
+                    className="gap-1.5 h-8 text-xs font-medium"
+                    title={t("generateMoreClipsHint")}
+                  >
+                    <Sparkles className="size-3.5 text-brand" />
+                    <span>{t("generateMoreClips")}</span>
+                  </Button>
+                )}
+                <DownloadAllButton
+                  label={t("downloadCampaignPackage")}
+                  hint={t("downloadCampaignPackageHint")}
+                  icon={<Package className="size-4" />}
+                  busy={isDownloadingCampaign}
+                  onClick={() => void handleDownloadCampaignPackage()}
+                />
                 <DownloadAllButton label={t("downloadTranscripts")} hint={t("downloadTranscriptsHint")} busy={isDownloadingTranscripts} onClick={() => void handleDownloadAllTranscripts()} />
                 <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
                 {formatSelect}
@@ -1515,6 +1559,15 @@ export default function TaskPage() {
         onPublished={async () => {
           await loadSocialPosts();
           setSelectedClipIds([]);
+        }}
+      />
+
+      <GenerateMoreClipsDialog
+        open={generateMoreOpen}
+        onOpenChange={setGenerateMoreOpen}
+        taskId={task?.id ?? String(params.id)}
+        onClipsAdded={async () => {
+          await fetchTaskStatus(0, 5, true);
         }}
       />
     </main>

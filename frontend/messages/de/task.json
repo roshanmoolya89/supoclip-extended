@@ -14,6 +14,7 @@
     "disableShare": "Freigabelink konnte nicht deaktiviert werden",
     "downloadAll": "Die Clips konnten nicht heruntergeladen werden. Bitte versuche es erneut.",
     "downloadTranscripts": "Die Transkripte konnten nicht heruntergeladen werden. Bitte versuche es erneut.",
+    "downloadCampaignPackage": "Das Kampagnenpaket konnte nicht heruntergeladen werden. Bitte versuche es erneut.",
     "createTask": "Die neue Generierung konnte nicht gestartet werden"
   },
   "alreadyProcessing": "Dieses Video wird bereits verarbeitet.",
@@ -39,6 +40,14 @@
   "editTitle": "Titel bearbeiten",
   "clipsTotal": "{count, plural, one {# Clip} other {# Clips}} · {duration} insgesamt",
   "outputLength": "{duration} insgesamt",
+  "tokenUsage": {
+    "indicator": "{count} Tokens",
+    "tooltipTitle": "Token-Verbrauch",
+    "inputTokens": "Prompt-Eingabe: {count}",
+    "outputTokens": "Generierte Ausgabe: {count}",
+    "llmCalls": "{count, plural, one {# KI-Aufruf} other {# KI-Aufrufe}}",
+    "stagesTitle": "Aufschlüsselung nach Phasen:"
+  },
   "readOnly": "Nur-Lese-Ansicht einer Generierung von einem anderen Konto.",
   "cancel": "Abbrechen",
   "retryGeneration": "Generierung erneut versuchen",
@@ -73,6 +82,8 @@
   "downloadFormat": "Download-Format",
   "downloadAll": "Alle herunterladen",
   "downloadAllHint": "Alle Clips als ZIP mit den Originaldateien herunterladen",
+  "downloadCampaignPackage": "Kampagnenpaket",
+  "downloadCampaignPackageHint": "Alle Clips zusammen mit Plattform-Beschriftungen, Metadaten und Transkripten als ZIP herunterladen",
   "downloadTranscripts": "Transkripte herunterladen",
   "downloadTranscriptsHint": "Alle Clip-Transkripte als ZIP mit Textdateien herunterladen",
   "preparingDownload": "Wird vorbereitet…",
@@ -291,5 +302,15 @@
       "bumps": "Der Weg ist gerade etwas holprig. Wir arbeiten uns durch—noch ein wenig Geduld.",
       "slower": "Heute läuft es etwas langsamer als sonst. Wir bleiben dran."
     }
-  }
+  },
+  "generateMoreClips": "Weitere Clips erstellen",
+  "generateMoreClipsHint": "KI nach weiteren eigenständigen Clips aus diesem Video suchen lassen",
+  "generateMoreDialogTitle": "Weitere Clips aus dem Video erstellen",
+  "generateMoreDialogDescription": "Die KI prüft das Transkript und bestehende Clips, ob weitere eigenständige Clips extrahiert werden können.",
+  "generateMorePromptLabel": "Auf bestimmte Momente oder Dialoge fokussieren (optional)",
+  "generateMorePromptPlaceholder": "z. B. auf die Diskussion über Preise konzentrieren oder nach lustigen Reaktionen suchen...",
+  "checkAndGenerate": "Clips finden & erstellen",
+  "analyzingForClips": "Video wird nach weiteren Clips analysiert…",
+  "noMoreClipsTitle": "Keine weiteren Clips generierbar",
+  "generatedMoreSuccess": "{count, plural, one {# neuer Clip} other {# neue Clips}} erfolgreich erstellt!"
 }

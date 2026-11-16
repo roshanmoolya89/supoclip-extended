@@ -14,6 +14,7 @@
     "disableShare": "无法停用分享链接",
     "downloadAll": "无法下载片段，请重试。",
     "downloadTranscripts": "无法下载转录文本，请重试。",
+    "downloadCampaignPackage": "无法下载营销活动资源包，请重试。",
     "createTask": "无法开始新的生成"
   },
   "alreadyProcessing": "这个视频正在处理。",
@@ -39,6 +40,14 @@
   "editTitle": "编辑标题",
   "clipsTotal": "{count, plural, one {# 个片段} other {# 个片段}} · 共 {duration}",
   "outputLength": "共 {duration}",
+  "tokenUsage": {
+    "indicator": "{count} 代币",
+    "tooltipTitle": "Token 消耗",
+    "inputTokens": "提示词输入: {count}",
+    "outputTokens": "生成输出: {count}",
+    "llmCalls": "{count} 次 AI 调用",
+    "stagesTitle": "阶段明细:"
+  },
   "readOnly": "这是另一个账号生成内容的只读视图。",
   "cancel": "取消",
   "retryGeneration": "重试生成",
@@ -73,6 +82,8 @@
   "downloadFormat": "下载格式",
   "downloadAll": "全部下载",
   "downloadAllHint": "将所有片段的原始文件打包为 ZIP 下载",
+  "downloadCampaignPackage": "营销活动资源包",
+  "downloadCampaignPackageHint": "将所有片段及其平台文案、元数据和转录文本打包为 ZIP 下载",
   "downloadTranscripts": "下载转录文本",
   "downloadTranscriptsHint": "将所有片段的转录文本打包为 ZIP 下载",
   "preparingDownload": "正在准备…",
@@ -291,5 +302,15 @@
       "bumps": "路上有点小颠簸，我们正在处理，再给我们一点时间。",
       "slower": "这次的节奏比平时慢一点，我们还在继续努力。"
     }
-  }
+  },
+  "generateMoreClips": "生成更多切片",
+  "generateMoreClipsHint": "让 AI 从此视频中寻找更多独立的切片",
+  "generateMoreDialogTitle": "从视频生成更多切片",
+  "generateMoreDialogDescription": "AI 将分析视频字幕和已有切片，评估是否可以提取更多独立的切片。",
+  "generateMorePromptLabel": "聚焦于特定时刻或对话（可选）",
+  "generateMorePromptPlaceholder": "例如：聚焦关于价格的讨论，或寻找有趣的反应……",
+  "checkAndGenerate": "寻找并生成切片",
+  "analyzingForClips": "正在分析视频寻找更多切片……",
+  "noMoreClipsTitle": "无法生成更多切片",
+  "generatedMoreSuccess": "成功生成 {count} 个新切片！"
 }

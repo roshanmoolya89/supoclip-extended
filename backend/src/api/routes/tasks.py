@@ -35,6 +35,7 @@ from ...services.video_service import VideoService
 from ...services.campaign_service import CampaignError, CampaignService
 from ...repositories.campaign_repository import CampaignRepository
 from ...social.base import SUPPORTED_PROVIDERS
+from ...services.social_content.platforms import is_valid_platform
 from ...media.upload_ingest import foreign_upload
 from ...repositories.upload_repository import get_stored_upload
 from ...services.billing_service import BillingService, BillingLimitExceeded
@@ -687,15 +688,36 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     attempt.note_user(user_id)
     attempt.note_workflow(data.get("workflow"))
     campaign_id = await _resolve_task_campaign(db, user_id, data.get("campaign_id"))
+    campaign = await CampaignService(db).get_campaign(user_id, campaign_id) if campaign_id else None
+    campaign_rules = (campaign.get("rules") or {}) if campaign else {}
+    campaign_video_rules = campaign_rules.get("video_rules") or {}
+    campaign_subtitle_rules = campaign_rules.get("subtitle_rules") or {}
 
-    # Get font options
+    if campaign_style != "misfitz" and campaign_video_rules.get("instructions"):
+        camp_instructions = campaign_video_rules["instructions"]
+        user_inst = data.get("instructions")
+        if not isinstance(user_inst, str) or not user_inst.strip():
+            raw_options = data.get("workflow_options")
+            user_inst = raw_options.get("instructions") if isinstance(raw_options, dict) else None
+        if isinstance(user_inst, str) and user_inst.strip():
+            data["instructions"] = f"{camp_instructions}\n\nAdditional creator instructions: {user_inst.strip()}"
+        else:
+            data["instructions"] = camp_instructions
+
+    # Get font options with campaign defaults fallback
     font_options = data.get("font_options", {})
     if not isinstance(font_options, dict):
         raise HTTPException(status_code=400, detail="font_options must be an object")
-    font_family = _normalize_font_family(font_options.get("font_family"))
-    font_size = _normalize_font_size(font_options.get("font_size"))
-    font_color = _normalize_font_color(font_options.get("font_color"))
-    caption_template = data.get("caption_template", "default")
+    font_family = _normalize_font_family(font_options.get("font_family")) or _normalize_font_family(campaign_subtitle_rules.get("font_family"))
+    font_size = _normalize_font_size(font_options.get("font_size")) or _normalize_font_size(campaign_subtitle_rules.get("font_size"))
+    font_color = _normalize_font_color(font_options.get("font_color")) or _normalize_font_color(campaign_subtitle_rules.get("font_color"))
+
+    caption_template = data.get("caption_template")
+    if (not caption_template or caption_template == "default") and campaign_subtitle_rules.get("caption_template"):
+        caption_template = campaign_subtitle_rules["caption_template"]
+    elif not caption_template:
+        caption_template = "default"
+
     include_broll = data.get("include_broll") is True
     runtime_config = get_config()
     processing_mode = data.get(
@@ -703,21 +725,33 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     )
     if processing_mode not in {"fast", "balanced", "quality"}:
         processing_mode = runtime_config.default_processing_mode
-    output_format = data.get("output_format", "vertical")
+
+    req_output_format = data.get("output_format")
+    if (not req_output_format or req_output_format == "vertical") and campaign_video_rules.get("output_format"):
+        output_format = campaign_video_rules["output_format"]
+    else:
+        output_format = req_output_format or "vertical"
     if output_format not in VALID_OUTPUT_FORMATS:
         output_format = "vertical"
+
     add_subtitles = data.get("add_subtitles", True)
     if not isinstance(add_subtitles, bool):
         add_subtitles = True
+
+    req_clip_length = data.get("clip_length")
+    if (not req_clip_length or req_clip_length == "auto") and campaign_video_rules.get("clip_length"):
+        clip_length_str = campaign_video_rules["clip_length"]
+    else:
+        clip_length_str = req_clip_length or "auto"
     try:
-        clip_length = validate_clip_length(data.get("clip_length", "auto"))
+        clip_length = validate_clip_length(clip_length_str)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:
         workflow_spec = parse_workflow_request(
             data,
             clip_length,
-            instruction_max_chars=1000 if campaign_style == "misfitz" else 500,
+            instruction_max_chars=1000 if (campaign_style == "misfitz" or bool(campaign_video_rules.get("instructions"))) else 500,
         )
     except WorkflowRequestError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
@@ -856,8 +890,18 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
                             **(
-                                {"campaign_creator": _misfitz_creator_slug(youtube_metadata)}
-                                if campaign_style == "misfitz" and youtube_metadata
+                                {
+                                    "campaign_creator": (
+                                        _misfitz_creator_slug(youtube_metadata)
+                                        if youtube_metadata
+                                        else (campaign_video_rules.get("creator_overlay") or "generic")
+                                    )
+                                }
+                                if (
+                                    campaign_style == "misfitz"
+                                    or campaign_video_rules.get("creator_overlay")
+                                    or caption_template == "misfitz_campaign"
+                                )
                                 else {}
                             ),
                         },
@@ -1452,6 +1496,106 @@ async def download_transcript_archive(
     )
 
 
+async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id: str):
+    """Authorize like a clip archive download and resolve all campaign export entries."""
+    task_service = TaskService(db)
+    user_id, task = await _authorize_task_reader(request, task_service, db, task_id)
+    clips = await task_service.clip_repo.get_clips_by_task(db, task_id)
+
+    # Fetch campaign metadata if attached
+    campaign = None
+    campaign_id = task.get("campaign_id")
+    if campaign_id:
+        campaign = await CampaignRepository.get_campaign(db, user_id, campaign_id)
+
+    # Fetch social content for all clips in this task
+    social_items = await CampaignRepository.list_clip_content(db, user_id, task_id=task_id)
+    social_by_clip: dict[str, list[dict[str, Any]]] = {}
+    for item in social_items:
+        c_id = str(item.get("clip_id") or "")
+        social_by_clip.setdefault(c_id, []).append(item)
+
+    # Release the DB connection before storage lookups and the long stream
+    await db.close()
+
+    try:
+        entries = await run_in_thread(
+            clip_archive.resolve_campaign_export_entries,
+            clips,
+            social_by_clip,
+            MediaStorage(),
+            task.get("workflow"),
+            task,
+            campaign,
+        )
+    except STORAGE_ERRORS:
+        logger.exception("Could not list clip files for campaign export of task %s", task_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Clip storage is unavailable right now. Please try again shortly.",
+        ) from None
+
+    video_entries = [e for e in entries if e.name.endswith(".mp4")]
+    if not video_entries:
+        raise HTTPException(
+            status_code=404,
+            detail="This generation has no clip files to export.",
+        )
+
+    has_campaign_content = len(social_items) > 0
+    return user_id, task, entries, len(video_entries), has_campaign_content
+
+
+@router.get("/{task_id}/campaign-export/zip/preflight")
+async def preflight_campaign_archive(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Check a campaign ZIP download would start, so a browser can surface errors first."""
+    user_id, task, entries, clip_count, has_campaign_content = await _prepare_campaign_archive(
+        request, db, task_id
+    )
+    if await clip_archive.archive_in_progress(user_id):
+        raise HTTPException(
+            status_code=429,
+            detail="A ZIP download of your clips is already in progress. Wait for it to finish, then try again.",
+        )
+    return {
+        "filename": clip_archive.campaign_archive_filename(task.get("source_title")),
+        "clip_count": clip_count,
+        "total_bytes": sum(entry.size for entry in entries),
+        "has_campaign_content": has_campaign_content,
+    }
+
+
+@router.get("/{task_id}/campaign-export/zip")
+async def download_campaign_archive(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Stream every clip of the task with platform copywriting, metadata, and transcripts as one ZIP."""
+    user_id, task, entries, clip_count, _ = await _prepare_campaign_archive(request, db, task_id)
+    try:
+        slot = await clip_archive.ArchiveSlot(user_id).acquire()
+    except clip_archive.ClipArchiveBusy as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
+    filename = clip_archive.campaign_archive_filename(task.get("source_title"))
+    capture_clip_export(
+        request, task, surface="campaign_zip", format="zip", clip_count=clip_count
+    )
+    return StreamingResponse(
+        clip_archive.stream_with_slot(entries, MediaStorage(), slot),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": clip_archive.content_disposition(filename),
+            "Cache-Control": "private, no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.patch("/{task_id}/clips/{clip_id}")
 async def trim_clip(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -1614,6 +1758,49 @@ async def regenerate_clip(
         )
 
 
+@router.post("/{task_id}/generate-more-clips")
+async def generate_more_clips(
+    task_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Evaluate if more standalone clips can be generated from this task, and generate them if so."""
+    task_service = TaskService(db)
+    task = await _require_task_owner(request, task_service, db, task_id)
+    user_id = task["user_id"]
+
+    raw_body = await request.body()
+    body: Dict[str, Any] = {}
+    if raw_body and raw_body.strip():
+        body = await _read_json_object(request)
+
+    instructions = body.get("instructions")
+    if instructions is not None and not isinstance(instructions, str):
+        raise HTTPException(status_code=400, detail="instructions must be a string")
+    max_clips = body.get("max_clips")
+    if max_clips is not None:
+        try:
+            max_clips = int(max_clips)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="max_clips must be an integer")
+
+    try:
+        result = await task_service.generate_more_clips(
+            task_id,
+            user_id,
+            instructions=instructions.strip() if instructions else None,
+            max_clips=max_clips,
+        )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error generating more clips for task {task_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail=f"Failed to generate more clips: {str(e)}"
+        )
+
+
 @router.get("/{task_id}/social-content")
 async def get_task_social_content(
     task_id: str,
@@ -1625,10 +1812,10 @@ async def get_task_social_content(
     """List generated social post copy (per clip × platform) for this task."""
     task_service = TaskService(db)
     task = await _require_task_owner(request, task_service, db, task_id)
-    if provider and provider not in SUPPORTED_PROVIDERS:
+    if provider and not is_valid_platform(provider):
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}",
+            detail=f"Unsupported provider '{provider}'.",
         )
     content = await CampaignRepository.list_clip_content(
         db,
@@ -1664,10 +1851,10 @@ async def regenerate_task_social_content(
     provider = body.get("provider")
     stale_only = bool(body.get("stale_only", False))
 
-    if provider and provider not in SUPPORTED_PROVIDERS:
+    if provider and not is_valid_platform(provider):
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}",
+            detail=f"Unsupported provider '{provider}'.",
         )
     if clip_id:
         clip = await task_service.clip_repo.get_clip_by_id(db, clip_id)

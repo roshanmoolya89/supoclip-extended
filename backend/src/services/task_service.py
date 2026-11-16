@@ -1301,3 +1301,219 @@ class TaskService(ClipEditingMixin):
     async def get_performance_metrics(self) -> Dict[str, Any]:
         """Return aggregate processing performance metrics."""
         return await self.task_repo.get_performance_metrics(self.db)
+
+    async def _resolve_source_video_path(
+        self, task_id: str, task_row: Dict[str, Any], meta: Dict[str, Any]
+    ) -> Optional[Path]:
+        url = meta.get("url") or task_row.get("source_url") or ""
+        source_type = meta.get("source_type") or "video_url"
+        try:
+            if url.startswith("upload://"):
+                return await self.video_service.resolve_stored_upload(url)
+            elif "youtube.com" in url or "youtu.be" in url or source_type == "youtube":
+                from ..youtube_utils import get_youtube_video_id, download_youtube_video
+                from ..youtube_proxy import resolve_full_youtube_download, ByteBudget
+                from ..utils.async_helpers import run_in_thread
+                video_id = get_youtube_video_id(url)
+                job_budget = ByteBudget(2_000_000_000)
+                return await run_in_thread(
+                    resolve_full_youtube_download,
+                    url,
+                    video_id,
+                    lambda **kwargs: download_youtube_video(url, 3, task_id, "high", **kwargs),
+                    task_id=task_id,
+                    budget=job_budget,
+                    skip_proxy=True,
+                )
+            else:
+                p = Path(url)
+                return p if p.exists() else None
+        except Exception as exc:
+            logger.warning("Could not resolve source video path for task %s: %s", task_id, exc)
+            return None
+
+    @serialized_task_edit
+    async def generate_more_clips(
+        self,
+        task_id: str,
+        user_id: str,
+        *,
+        instructions: Optional[str] = None,
+        max_clips: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Evaluate if more standalone clips can be generated from an existing task.
+        If viable moments are found, renders and persists the new clips.
+        If content is already covered or insufficient, returns an explanation.
+        """
+        task = await self.task_repo.get_task_by_id(self.db, task_id)
+        if not task:
+            raise ValueError("Task not found")
+        if task.get("user_id") != user_id:
+            raise ValueError("Unauthorized")
+        if task.get("status") != "completed":
+            raise ValueError("Cannot generate more clips until initial task processing is completed.")
+
+        existing_clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
+        source_metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+
+        # Load transcript
+        checkpoint_payload = await self.checkpoint_repo.get_by_task_id(self.db, task_id)
+        transcript = checkpoint_payload.get("transcript")
+        if not transcript:
+            cache_key = self._build_cache_key(
+                source_metadata.get("url") or task.get("source_id") or "",
+                source_metadata.get("source_type") or "video_url",
+                task.get("processing_mode") or "fast",
+                "high",
+            )
+            cache_entry = await self.cache_repo.get_cache(self.db, cache_key)
+            transcript = cache_entry.get("transcript_text") if cache_entry else None
+
+        if not transcript:
+            return {
+                "can_generate": False,
+                "reason": "Transcript could not be loaded for this task.",
+                "clips_added": 0,
+                "clips": [],
+            }
+
+        source_duration = float(task.get("source_duration_seconds") or source_metadata.get("source_duration_seconds") or 0.0)
+        clip_length = task.get("clip_length") or source_metadata.get("clip_length") or "auto"
+
+        from ..ai import evaluate_additional_clips
+        evaluation = await evaluate_additional_clips(
+            transcript,
+            existing_clips,
+            source_duration,
+            clip_length=clip_length,
+            instructions=instructions,
+        )
+
+        if not evaluation.can_generate or not evaluation.segments:
+            return {
+                "can_generate": False,
+                "reason": evaluation.reason,
+                "clips_added": 0,
+                "clips": [],
+            }
+
+        segments_to_render = evaluation.segments
+        if max_clips and max_clips > 0:
+            segments_to_render = segments_to_render[:max_clips]
+
+        # Resolve source video path
+        video_path = await self._resolve_source_video_path(task_id, task, source_metadata)
+        if not video_path or not video_path.exists():
+            return {
+                "can_generate": False,
+                "reason": "Original source video file is no longer available on the server to render new clips.",
+                "clips_added": 0,
+                "clips": [],
+            }
+
+        clips_output_dir = Path(self.config.temp_dir) / "clips"
+        clips_output_dir.mkdir(parents=True, exist_ok=True)
+
+        campaign_creator = source_metadata.get("campaign_creator", "generic")
+        output_format = task.get("output_format", "vertical")
+        add_subtitles = task.get("add_subtitles", True)
+        font_family = task.get("font_family")
+        font_size = task.get("font_size")
+        font_color = task.get("font_color")
+        caption_template = task.get("caption_template", "default")
+        include_broll = bool(task.get("include_broll"))
+
+        new_clips = []
+        clip_ids_by_order = {clip["clip_order"]: clip["id"] for clip in existing_clips}
+
+        for segment_model in segments_to_render:
+            segment = (
+                segment_model.model_dump()
+                if hasattr(segment_model, "model_dump")
+                else dict(segment_model)
+            )
+            virality = segment.get("virality") or {}
+            if hasattr(virality, "model_dump"):
+                virality = virality.model_dump()
+            segment_payload = {
+                "start_time": segment.get("start_time"),
+                "end_time": segment.get("end_time"),
+                "text": segment.get("text", ""),
+                "relevance_score": segment.get("relevance_score", 0.75),
+                "reasoning": segment.get("reasoning", ""),
+                "virality_score": virality.get("total_score", 0),
+                "hook_score": virality.get("hook_score", 0),
+                "engagement_score": virality.get("engagement_score", 0),
+                "value_score": virality.get("value_score", 0),
+                "shareability_score": virality.get("shareability_score", 0),
+                "hook_type": virality.get("hook_type"),
+                "hook_title": segment.get("hook_title"),
+                "hook_start_time": segment.get("hook_start_time"),
+                "hook_end_time": segment.get("hook_end_time"),
+            }
+
+            next_order = max(clip_ids_by_order, default=0) + 1
+            clip_info = await self.video_service.create_single_clip(
+                video_path,
+                segment_payload,
+                next_order - 1,
+                clips_output_dir,
+                font_family=font_family,
+                font_size=font_size,
+                font_color=font_color,
+                caption_template=caption_template,
+                output_format=output_format,
+                add_subtitles=add_subtitles,
+                include_broll=include_broll,
+                campaign_creator=campaign_creator,
+            )
+
+            if not clip_info:
+                continue
+
+            clip_id = await self.clip_repo.create_clip(
+                self.db,
+                task_id=task_id,
+                filename=clip_info["filename"],
+                file_path=clip_info["path"],
+                start_time=clip_info["start_time"],
+                end_time=clip_info["end_time"],
+                duration=clip_info["duration"],
+                text=segment_payload["text"],
+                relevance_score=segment_payload["relevance_score"],
+                clip_order=next_order,
+                video_url=f"/tasks/{task_id}/clips/{clip_info['filename']}",
+                virality_score=segment_payload["virality_score"],
+                hook_score=segment_payload["hook_score"],
+                engagement_score=segment_payload["engagement_score"],
+                value_score=segment_payload["value_score"],
+                shareability_score=segment_payload["shareability_score"],
+                hook_type=segment_payload["hook_type"],
+                hook_title=segment_payload["hook_title"],
+            )
+
+            clip_ids_by_order[next_order] = clip_id
+            new_clip_record = await self.clip_repo.get_clip_by_id(self.db, clip_id)
+            if new_clip_record:
+                new_clips.append(new_clip_record)
+
+            # Trigger social caption drafting for the newly generated clip
+            try:
+                from .social_content.generation import SocialContentGenerationService
+                await SocialContentGenerationService(self.db).generate_for_clip(
+                    user_id, task_id=task_id, clip_id=clip_id, provider="youtube"
+                )
+            except Exception:
+                pass
+
+        if new_clips:
+            all_clip_ids = [clip_ids_by_order[order] for order in sorted(clip_ids_by_order)]
+            await self.task_repo.update_task_clips(self.db, task_id, all_clip_ids)
+            await self.db.commit()
+
+        return {
+            "can_generate": len(new_clips) > 0,
+            "reason": evaluation.reason,
+            "clips_added": len(new_clips),
+            "clips": new_clips,
+        }

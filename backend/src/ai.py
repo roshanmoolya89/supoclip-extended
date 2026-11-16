@@ -279,6 +279,21 @@ class TranscriptAnalysis(BaseModel):
     key_topics: List[str] = Field(description="List of main topics discussed")
 
 
+class AdditionalClipsEvaluation(BaseModel):
+    """Result of evaluating whether additional standalone clips can be generated from a video."""
+
+    can_generate: bool = Field(
+        description="True if one or more compelling, distinct standalone clips can be extracted that do not redundantly duplicate existing clips; False if the content is fully covered or insufficient."
+    )
+    reason: str = Field(
+        description="Clear, user-friendly explanation of why more clips can or cannot be generated from this video."
+    )
+    segments: List[TranscriptSegment] = Field(
+        default_factory=list,
+        description="New candidate segments if can_generate is True, each with start_time, end_time, text, reasoning, and virality analysis."
+    )
+
+
 # Enhanced system prompt with virality scoring
 transcript_analysis_system_prompt = """You are an expert transcript analyst for short-form video editing.
 
@@ -435,9 +450,40 @@ def build_transcript_system_prompt(clip_length: str = "auto") -> str:
     )
 
 
+def build_additional_clips_system_prompt(clip_length: str = "auto") -> str:
+    bounds = clip_duration(clip_length)
+    return f"""You are an expert short-form video editor evaluating whether ADDITIONAL standalone video clips can be extracted from a video transcript.
+
+You will receive:
+1. The full timestamped transcript of the video.
+2. The list of existing clips that have ALREADY been created from this video (with their time ranges and titles).
+3. The video's total duration and target clip length ({bounds.minimum}-{bounds.maximum} seconds).
+4. Optional steering instructions from the creator.
+
+YOUR MANDATE:
+1. Compare the transcript against the time ranges of existing clips.
+2. Determine if there are other compelling, high-quality, self-contained standalone moments that have NOT yet been used.
+3. DECIDE:
+   - If the video is short (e.g. 1-2 minutes) and the existing clips already cover essentially all the meaningful dialogue/action, OR if the remaining unused parts are only trivial filler, greetings, silence, or fragments that cannot stand on their own as a complete thought:
+     Set `can_generate: false`
+     In `reason`, write a clear, polite, plain-language explanation (e.g. "All strong standalone moments in this video are already captured in your existing clips. The remaining dialogue is too brief to form another standalone clip.").
+     Leave `segments` empty (`[]`).
+   - If there ARE viable standalone moments (e.g. a separate point, an entertaining reaction, a different conversation topic) that do not substantially duplicate the existing clips:
+     Set `can_generate: true`
+     In `reason`, summarize what new clip opportunities were found (e.g. "Found 1 additional high-energy clip focusing on the team's exit strategy.").
+     In `segments`, output the new candidate segments. Each must be {bounds.minimum}-{bounds.maximum} seconds long, have clear start_time and end_time, verbatim text, virality scores, and a punchy hook_title (3-9 words).
+
+OUTPUT CONTRACT:
+- Return valid JSON matching the schema with fields: `can_generate`, `reason`, and `segments`.
+- No duplicate clips: Do not output a segment that substantially overlaps with any existing clip.
+"""
+
+
 # Lazy-loaded agent to avoid import-time failures when API keys aren't set
 _transcript_agent: Optional[Agent[None, TranscriptAnalysis]] = None
 _transcript_agent_signature: Optional[tuple[str | None, ...]] = None
+_additional_clips_agent: Optional[Agent[None, AdditionalClipsEvaluation]] = None
+_additional_clips_agent_signature: Optional[tuple[str | None, ...]] = None
 
 SUPPORTED_LLM_PROVIDERS = {"google", "google-gla", "openai", "openrouter", "anthropic", "ollama"}
 
@@ -593,6 +639,38 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, TranscriptAna
         )
         _transcript_agent_signature = signature
     return _transcript_agent
+
+
+def get_additional_clips_agent(clip_length: str = "auto") -> Agent[None, AdditionalClipsEvaluation]:
+    """Get or create the additional clips evaluation agent."""
+    global _additional_clips_agent, _additional_clips_agent_signature
+    runtime_config = get_config()
+    provider, _ = _split_llm_name(runtime_config.llm)
+    signature = (
+        clip_length,
+        runtime_config.llm,
+        runtime_config.openai_api_key,
+        runtime_config.openrouter_api_key,
+        runtime_config.openrouter_fallback_model,
+        runtime_config.google_api_key,
+        runtime_config.anthropic_api_key,
+        runtime_config.ollama_base_url,
+        runtime_config.ollama_api_key,
+    )
+    if _additional_clips_agent is None or _additional_clips_agent_signature != signature:
+        apply_settings_to_process_env(runtime_config.as_runtime_settings())
+        config_error = _get_missing_llm_key_error(runtime_config.llm, runtime_config)
+        if config_error:
+            raise RuntimeError(config_error)
+
+        _additional_clips_agent = Agent[None, AdditionalClipsEvaluation](
+            model=_build_transcript_model(runtime_config),
+            output_type=NativeOutput(AdditionalClipsEvaluation, strict=True) if _uses_native_output(runtime_config.llm) else AdditionalClipsEvaluation,
+            system_prompt=build_additional_clips_system_prompt(clip_length),
+            output_retries=2 if provider == "ollama" else 2,
+        )
+        _additional_clips_agent_signature = signature
+    return _additional_clips_agent
 
 
 class RankedCandidate(BaseModel):
@@ -1761,3 +1839,142 @@ async def get_most_relevant_parts_by_transcript(
 def get_most_relevant_parts_sync(transcript: str) -> TranscriptAnalysis:
     """Synchronous wrapper for the async function."""
     return asyncio.run(get_most_relevant_parts_by_transcript(transcript))
+
+
+def build_additional_clips_prompt(
+    transcript: str,
+    existing_clips: List[Dict[str, Any]],
+    source_duration_seconds: float,
+    clip_length: str = "auto",
+    *,
+    instructions: Optional[str] = None,
+) -> str:
+    bounds = clip_duration(clip_length)
+    minutes = int(source_duration_seconds // 60)
+    seconds = int(source_duration_seconds % 60)
+    duration_label = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+
+    clips_summary_lines = []
+    for idx, c in enumerate(existing_clips, 1):
+        start = c.get("start_time", "00:00")
+        end = c.get("end_time", "00:00")
+        title = c.get("hook_title") or c.get("title") or f"Clip {idx}"
+        text_snippet = (c.get("text") or "").strip()
+        if len(text_snippet) > 120:
+            text_snippet = text_snippet[:120] + "..."
+        clips_summary_lines.append(f"- Clip {idx}: [{start} - {end}] \"{title}\" (Text: {text_snippet})")
+
+    existing_section = "\n".join(clips_summary_lines) if clips_summary_lines else "None"
+    instructions_section = f"\nUser steering instructions / focus:\n{instructions}\n" if instructions else ""
+
+    return f"""The user has requested to generate MORE short-form video clips from this video if viable content remains.
+
+Total Video Duration: {duration_label} ({int(source_duration_seconds)} seconds)
+Target Clip Length: {bounds.minimum}-{bounds.maximum} seconds
+
+Existing clips that have ALREADY been extracted from this video:
+{existing_section}
+{instructions_section}
+Full Video Transcript:
+{transcript}
+
+Task:
+1. Examine what portion of the transcript is already covered by the existing clips listed above.
+2. If the remaining dialogue/action is too short or cannot form another coherent, standalone short clip:
+   - Set `can_generate: false`
+   - In `reason`, explain why in clear, friendly plain language (e.g. why the source content is already fully covered or why unused audio is insufficient).
+   - Set `segments: []`.
+3. If there are genuinely good, untapped moments that can stand on their own without substantially duplicating existing clips:
+   - Set `can_generate: true`
+   - In `reason`, summarize the new opportunity found.
+   - In `segments`, provide the new candidate segments ({bounds.minimum}-{bounds.maximum} seconds each) with verbatim text, virality scores, and hook_title.
+"""
+
+
+async def evaluate_additional_clips(
+    transcript: str,
+    existing_clips: List[Dict[str, Any]],
+    source_duration_seconds: float,
+    clip_length: str = "auto",
+    *,
+    instructions: Optional[str] = None,
+) -> AdditionalClipsEvaluation:
+    """Analyze transcript against existing clips and evaluate if more clips can be generated."""
+    if not (transcript or "").strip() or len(transcript.strip()) < 10:
+        return AdditionalClipsEvaluation(
+            can_generate=False,
+            reason="The video has no transcript available to extract clips from.",
+            segments=[],
+        )
+
+    transcript_lines = _parse_transcript_lines(transcript)
+    transcript_spans = _parse_transcript_spans(transcript)
+    agent = get_additional_clips_agent(clip_length)
+    prompt = build_additional_clips_prompt(
+        transcript,
+        existing_clips,
+        source_duration_seconds,
+        clip_length=clip_length,
+        instructions=instructions,
+    )
+
+    try:
+        result = await _run_transcript_analysis(agent, prompt, timeout_seconds=120)
+        evaluation: AdditionalClipsEvaluation = result.output
+    except Exception as exc:
+        logger.warning("Additional clips analysis model call failed: %s", exc)
+        return AdditionalClipsEvaluation(
+            can_generate=False,
+            reason="Unable to analyze the video for additional clips at this moment. Please try again.",
+            segments=[],
+        )
+
+    if not evaluation.can_generate or not evaluation.segments:
+        return AdditionalClipsEvaluation(
+            can_generate=False,
+            reason=evaluation.reason or "All key moments in this video are already captured in your existing clips.",
+            segments=[],
+        )
+
+    validated = _validate_segments(
+        evaluation.segments, transcript_lines, transcript_spans, clip_length
+    )
+
+    def _overlap_ratio(s1: float, e1: float, s2: float, e2: float) -> float:
+        overlap = max(0.0, min(e1, e2) - max(s1, s2))
+        d1 = max(0.1, e1 - s1)
+        d2 = max(0.1, e2 - s2)
+        return max(overlap / d1, overlap / d2)
+
+    non_overlapping: List[TranscriptSegment] = []
+    for seg in validated:
+        try:
+            seg_start = _parse_transcript_timestamp_seconds(seg.start_time)
+            seg_end = _parse_transcript_timestamp_seconds(seg.end_time)
+        except ValueError:
+            continue
+        is_dup = False
+        for clip in existing_clips:
+            try:
+                c_start = _parse_transcript_timestamp_seconds(clip.get("start_time", "00:00"))
+                c_end = _parse_transcript_timestamp_seconds(clip.get("end_time", "00:00"))
+            except ValueError:
+                continue
+            if _overlap_ratio(seg_start, seg_end, c_start, c_end) > 0.4:
+                is_dup = True
+                break
+        if not is_dup:
+            non_overlapping.append(seg)
+
+    if not non_overlapping:
+        return AdditionalClipsEvaluation(
+            can_generate=False,
+            reason=evaluation.reason or "All viable moments in this video are already covered by your existing clips.",
+            segments=[],
+        )
+
+    return AdditionalClipsEvaluation(
+        can_generate=True,
+        reason=evaluation.reason or f"Found {len(non_overlapping)} new clip(s) to generate.",
+        segments=non_overlapping,
+    )
