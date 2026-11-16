@@ -1,19 +1,29 @@
 # Current Session State & Handoff Index
 
-> **Last Updated**: 2026-11-16 22:48 IST  
+> **Last Updated**: 2026-11-16 23:36 IST  
 > **Session State**: Ready for Next Task  
 > **Archived Plan**: [`plans/archive/generate-more-clips.md`](archive/generate-more-clips.md)
 
 ---
 
 ## 1. Active Task & Status
-- **Current Task**: Completed: Clip Focus Modal Right Panel Scroll & Fixed Layout
+- **Current Task**: Completed: Post-Merge Verification & Campaign Regression Fixes
 - **Status**: Completed & Verified
 - **Next Task**: Advanced Campaign Analytics (Top of [`plans/BACKLOG.md`](BACKLOG.md))
 
 ---
 
 ## 2. Work Completed in Latest Session
+1. **Post-Merge Double-Check & Conflict Resolution**:
+   - **Changelog Duplication**: Resolved git auto-merge artifact in [`CHANGELOG.md`](../CHANGELOG.md) that duplicated `## 2026-11-16` and `## 2026-11-15` headers, fixing `src/lib/changelog.test.ts` failure.
+   - **Campaign Archive Fallback**: Updated `_prepare_campaign_archive` in [`backend/src/api/routes/tasks.py`](../backend/src/api/routes/tasks.py) to check `social_items` or the user's `default_campaign` when `campaign_id` is omitted from the task record, ensuring campaign metadata and README descriptions are never missed in exported packages.
+   - **LLM Generator Double Invocation**: Resolved double-execution in `_invoke_generator` ([`backend/src/services/social_content/generation.py`](../backend/src/services/social_content/generation.py)) by inspecting function signature for `stats` parameter before invoking, fixing batch generator test failures.
+   - **Campaign Social Queuing Tests**: Updated [`backend/tests/unit/test_social_content_generation.py`](../backend/tests/unit/test_social_content_generation.py) to assert that tasks without an explicit campaign ID queue correctly to draft default/standard social rules, and test missing tasks skip as expected.
+2. **Verification & Tests**:
+   - Backend campaign & task unit tests: 55/55 passed (`test_campaign_validation.py`, `test_social_content_generation.py`, `test_clip_archive.py`, `test_generate_more_clips.py`).
+   - Frontend campaign & social tests: 100/100 passed (`src/app/settings/campaigns/page.test.tsx`, `src/lib/campaigns.test.ts`, `src/components/home-app.test.tsx`, `src/components/app/clip-social-copy.test.tsx`, `src/components/app/clip-wall.test.tsx`, `src/components/app/hero-clip-view.test.tsx`, `src/lib/changelog.test.ts`).
+   - TypeScript compilation: `tsc --noEmit` 0 errors.
+   - Updated files copied to running Docker containers.
 1. **Clip Focus Modal Layout & Scrolling (`frontend/src/components/app/clip-wall.tsx`)**:
    - Fixed CSS Grid height constraints on `DialogContent` with `h-[92dvh] md:h-[min(92dvh,760px)] grid-rows-[auto_1fr] md:grid-rows-1`.
    - Constrained the right-hand panel with `flex h-full min-h-0 flex-col overflow-hidden`.
