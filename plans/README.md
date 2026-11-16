@@ -52,19 +52,39 @@ flowchart LR
 
 ## Session Handoff Protocol
 
-When ending a session or preparing for context transitions:
+Whenever a task inside a plan is completed, or when ending a session / preparing for context transitions:
 
 1. **Update `CURRENT_SESSION.md`**:
    - Record the **Active Task** and link to its plan.
-   - List **Work Done in This Session** (commits, files touched).
-   - Detail **In-Flight State** (unfinished code, test failures, open questions).
-   - Provide **Immediate Next Steps for Incoming Session** (commands to run, next files to edit).
+   - List **Work Done in This Session** (itemized files touched and verified tests).
+   - Detail **In-Flight State** (working tree, containers, open files).
+   - Provide **Priority Note** (critical constraints, container hot-reloads, breaking changes).
+   - Provide **Next Task to Handle** (exact top item from `BACKLOG.md` with execution commands).
+   - Provide **Handoff Checklist** for incoming sessions.
 2. **Commit Working State**:
    - Ensure changes are committed or clearly noted if intentionally dirty.
 3. **When Resuming in a New Session**:
-   - Read [`CURRENT_SESSION.md`](CURRENT_SESSION.md) first.
-   - Read the referenced active plan in `plans/active/`.
-   - Resume directly from the documented "Next Steps" without needing to re-explore the codebase from scratch.
+   - Run `/continue` (or `/contiune`) in the agent chat interface to trigger the automated continuation skill.
+   - Alternatively:
+     - Read [`CURRENT_SESSION.md`](CURRENT_SESSION.md) first.
+     - Read the referenced active plan in `plans/active/`.
+     - Resume directly from the documented "Next Task to Handle" without needing to re-explore the codebase from scratch.
+
+---
+
+## Slash Commands: `/continue` & `/contiune`
+
+The repository provides a built-in slash command to resume development automatically:
+- Trigger: `/continue` or `/contiune`
+- Customization files:
+  - Antigravity Skill: [`.agents/skills/continue/SKILL.md`](../.agents/skills/continue/SKILL.md) (and [`.agents/skills/contiune/SKILL.md`](../.agents/skills/contiune/SKILL.md))
+  - Antigravity Workflow: [`.agents/workflows/continue.md`](../.agents/workflows/continue.md)
+  - Claude Code Command: [`.claude/commands/continue.md`](../.claude/commands/continue.md)
+- What it does:
+  1. Inspects `plans/CURRENT_SESSION.md` and `git status`.
+  2. If an active plan is in progress, resumes execution from the next pending step.
+  3. If idle, initializes the next top priority task from `plans/BACKLOG.md` into `plans/active/<task>.md` and updates `CURRENT_SESSION.md`.
+  4. Summarizes active context and begins immediate execution.
 
 ---
 

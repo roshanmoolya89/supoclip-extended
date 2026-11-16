@@ -68,6 +68,18 @@ Every PR that changes something a person can see or do must show it working in t
 - Before merging, explicitly check that the required entry is present and run `cd frontend && pnpm exec vitest run src/lib/changelog.test.ts` when the changelog changes.
 - When deploying a user-visible change, verify its entry appears on the live `/changelog` page before reporting the release complete. Do not defer the entry to a later follow-up.
 
+## Planning & Session Tracking Requirements
+- All non-trivial tasks must be tracked using the `plans/` infrastructure (`README.md`, `CURRENT_SESSION.md`, `BACKLOG.md`, `active/`, `archive/`).
+- Whenever a task is completed related to a plan for a tracked session:
+  1. Archive the completed plan from `plans/active/<task>.md` to `plans/archive/<task>.md`.
+  2. Update `plans/BACKLOG.md` to reflect the completed task and advance the queue.
+  3. Update `plans/CURRENT_SESSION.md` with:
+     - **Work Completed**: Concise itemized list of changes and tests passed.
+     - **Priority Note**: Critical environment or business constraints (e.g. container reloads, breaking changes).
+     - **Next Task to Handle**: The exact next prioritized task from `BACKLOG.md` with execution instructions.
+     - **Handoff Checklist**: Current state of the working tree, containers, and test suite.
+- Use `/continue` (or `/contiune`) at the start of any new session to automatically read `CURRENT_SESSION.md`, `README.md`, and `BACKLOG.md` and resume the active or next queued task.
+
 ## Security & Configuration Tips
 - Never commit real secrets; use `.env.example` as the template.
 - Preserve the committed dependency lockfiles and patched base-image versions when deploying. Run the `Image security` checks against freshly built final images; do not bypass a failing critical-vulnerability check with a server-only tag or an unpinned package install.

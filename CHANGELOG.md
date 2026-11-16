@@ -4,6 +4,22 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-16
+
+- **Fixed:** The clip focus modal now enables vertical scrolling on the right-hand details and captions panel so all content, hashtags, and actions are accessible, while keeping the video preview and action footer fixed in place. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** "Generate more clips" button on task pages lets creators request additional clips on demand. The AI analyzes the transcript against existing clips and source duration, extracts and renders new clips if viable content remains, or clearly explains why no further standalone clips can be made. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Clip preview and hero clip views now display generated post titles, captions, and hashtags per platform with one-click "Copy Caption & Hashtags" and "Copy Hashtags" buttons, as well as an on-demand caption generator and platform switcher. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Automatically draft social captions and hashtags at the end of video processing by running the background AI worker alongside the video worker and applying default/standard campaign rules when no campaign was explicitly chosen. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+- **Fixed:** Video uploads directly to the backend no longer fail with a CORS error when running on non-default development ports or hostnames, and automatically fall back to the same-origin upload proxy if direct connection fails. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Selecting a campaign in the composer now acts as a complete preset, applying and locking the campaign's length, subtitles, and framing settings with an indicator and quick link to campaign settings while cleanly applying system defaults for any unconfigured rules. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Batch export campaign packages with 1-click: download all rendered clips packaged with platform-by-platform captions, individual platform text files, structured metadata, and transcripts in a single organized ZIP archive. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Expanded campaign copywriting support for X, LinkedIn, Threads, Facebook, and custom platform slugs with platform-specific character limits, brand icons, and per-platform overrides. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** A token expenditure indicator on generation task pages and caption publishers provides full visibility into prompt and generation token counts, LLM calls, and per-stage breakdowns. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Unified campaign rules so campaigns can define video layout framing, target clip length, AI clipping instructions, and subtitle styles alongside social post rules, eliminating duplicate campaign sections in settings. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Video instructions and campaign clipping guidance are now directly visible under the video link input, making it easy to add extra instructions or review active campaign rules. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Under the hood:** The backend Docker service now supports automatic code reloading for faster local development without manual container restarts. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
 ## 2026-11-15
 
 - **New:** Import campaign rules directly from raw Discord or Whop briefs using AI to extract caption structures, hashtags, platforms, and guardrails automatically. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))

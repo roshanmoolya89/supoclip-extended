@@ -482,3 +482,9 @@ high-cap fallback actors are not called. Runbook: `docs/youtube-download.md`.
   list workflows, list/download/export clips, and public discovery
   (templates, transitions, fonts, B-roll).
 - Run with `cd mcp && uv run supoclip-mcp`. Details in `mcp/README.md`.
+
+## Planning & Session Tracking
+
+All non-trivial tasks are tracked in `plans/` (`plans/README.md`, `plans/CURRENT_SESSION.md`, `plans/BACKLOG.md`).
+- Run `/continue` (or `/contiune`) to automatically load current session context, inspect in-flight work, and resume the active or next queued task.
+- Follow the lifecycle rules in `plans/README.md` when archiving completed tasks and updating session state.
