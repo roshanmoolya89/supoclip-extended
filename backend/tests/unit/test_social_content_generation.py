@@ -359,12 +359,23 @@ async def test_request_social_content_generation():
 
 
 @pytest.mark.asyncio
-async def test_request_social_content_generation_skips_without_campaign():
+async def test_request_social_content_generation_queues_without_explicit_campaign():
     db = AsyncMock()
     task = {"id": "t1", "campaign_id": None}
     mock_queue = AsyncMock()
 
     with patch("src.repositories.task_repository.TaskRepository.get_task_by_id", new_callable=AsyncMock, return_value=task):
+        queued = await request_social_content_generation(db, "t1", queue=mock_queue)
+        assert queued is True
+        mock_queue.enqueue_job.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_request_social_content_generation_skips_missing_task():
+    db = AsyncMock()
+    mock_queue = AsyncMock()
+
+    with patch("src.repositories.task_repository.TaskRepository.get_task_by_id", new_callable=AsyncMock, return_value=None):
         queued = await request_social_content_generation(db, "t1", queue=mock_queue)
         assert queued is False
         mock_queue.enqueue_job.assert_not_called()
@@ -503,7 +514,7 @@ async def test_generate_for_task_uses_batch_generator_in_chunks_of_5():
     # 7 clips -> 2 batches: batch 1 of 5, batch 2 of 2
     clips = [{"id": f"c{i}"} for i in range(1, 8)]
 
-    async def mock_batch_gen(batch_clips, rules, provider, tokens):
+    async def mock_batch_gen(batch_clips, rules, provider, tokens, *, stats=None):
         return [
             ClipPostCopyItem(clip_id=c["id"], title=f"Title {c['id']}", caption=f"Caption {c['id']}", hashtags=[])
             for c in batch_clips

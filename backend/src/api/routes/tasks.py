@@ -819,6 +819,11 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         "add_subtitles": add_subtitles,
         "clip_length": clip_length,
         "cleanup_settings": cleanup_settings,
+        # The upload dedupe key and the Idempotency-Key hash cover the campaign,
+        # because a different campaign makes a different task. The value as
+        # requested (not the resolved default) keeps a plain retry stable when
+        # the account's default campaign changes underneath it.
+        "campaign_id": data.get("campaign_id"),
     }
     if not workflow_spec.legacy:
         # Plain highlights keep their existing key. The key is a hash, so topic
@@ -933,7 +938,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                         upload_request_key=upload_request_key,
                         workflow=workflow_spec.workflow,
                         workflow_options=workflow_options,
-                    campaign_id=campaign_id,
+                        campaign_id=campaign_id,
                         **({"idempotency": idempotency} if idempotency else {}),
                     )
                 except TaskIdempotencyReplay:
@@ -1577,18 +1582,25 @@ async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id:
     user_id, task = await _authorize_task_reader(request, task_service, db, task_id)
     clips = await task_service.clip_repo.get_clips_by_task(db, task_id)
 
-    # Fetch campaign metadata if attached
-    campaign = None
-    campaign_id = task.get("campaign_id")
-    if campaign_id:
-        campaign = await CampaignRepository.get_campaign(db, user_id, campaign_id)
-
     # Fetch social content for all clips in this task
     social_items = await CampaignRepository.list_clip_content(db, user_id, task_id=task_id)
     social_by_clip: dict[str, list[dict[str, Any]]] = {}
     for item in social_items:
         c_id = str(item.get("clip_id") or "")
         social_by_clip.setdefault(c_id, []).append(item)
+
+    # Fetch campaign metadata if attached or resolved from content/defaults
+    campaign = None
+    campaign_id = task.get("campaign_id")
+    if not campaign_id and social_items:
+        for it in social_items:
+            if it.get("campaign_id"):
+                campaign_id = it["campaign_id"]
+                break
+    if campaign_id:
+        campaign = await CampaignRepository.get_campaign(db, user_id, campaign_id)
+    if not campaign:
+        campaign = await CampaignRepository.get_default_campaign(db, user_id)
 
     # Release the DB connection before storage lookups and the long stream
     await db.close()

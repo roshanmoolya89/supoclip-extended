@@ -7,6 +7,7 @@ Stores results in ``clip_social_content``.
 
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
@@ -317,8 +318,12 @@ async def _invoke_generator(
     """Invoke generator, passing stats keyword argument if accepted."""
     if stats is not None:
         try:
-            return await gen(*args, stats=stats)
-        except TypeError:
+            sig = inspect.signature(gen)
+            if "stats" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                return await gen(*args, stats=stats)
+        except (ValueError, TypeError):
             pass
     return await gen(*args)
 

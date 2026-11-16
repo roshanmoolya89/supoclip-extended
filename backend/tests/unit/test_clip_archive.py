@@ -326,6 +326,13 @@ def test_format_platform_and_clip_captions_text():
 async def test_campaign_archive_preflight_and_download(client, monkeypatch, redis_store):
     http, service, clips, db = client
     clips[0]["text"] = "Why sleep matters transcript."
+    service.task_repo.get_task_by_id = AsyncMock(return_value={
+        "id": "task",
+        "user_id": "owner",
+        "status": "completed",
+        "source_title": "Morning Routine",
+        "campaign_id": "camp-1",
+    })
 
     social_items = [
         {
