@@ -1,4 +1,9 @@
 {
+  "about": {
+    "title": "Tentang",
+    "credit": "Berdasarkan SupoClip.",
+    "repository": "Repositori asli"
+  },
   "title": "Pengaturan",
   "intro": "Bawaan untuk generasi baru, notifikasi, dan paketmu.",
   "languageDescription": "Bahasa yang dipakai di seluruh SupoClip.",
@@ -24,9 +29,11 @@
   },
   "notifications": {
     "title": "Notifikasi",
-    "description": "Cara kami memberi tahu bahwa clip-mu sudah siap.",
+    "description": "Cara kami memberi tahu tentang clip-mu.",
     "emails": "Email selesai",
-    "emailsHint": "Dapatkan email begitu sebuah generasi selesai."
+    "emailsHint": "Dapatkan email begitu sebuah generasi selesai.",
+    "publishEmails": "Email publikasi",
+    "publishEmailsHint": "Dapatkan email begitu sebuah clip dipublikasikan ke akun yang terhubung."
   },
   "plan": {
     "title": "Paket & tagihan",
@@ -47,7 +54,7 @@
     "upgrade": "Upgrade",
     "upgradeMultiplier": "Dapatkan {multiplier}× lebih banyak video dengan {plan}",
     "upgradeMore": "Lakukan lebih banyak dengan {plan}",
-    "upgradeDescription": "${price}/bln · {minutes} sebulan · {resolution} · YouTube sampai {length}",
+    "upgradeDescription": "${price}/bln · {minutes} sebulan · {resolution} · video sampai {length}",
     "choose": "Pilih {name}",
     "actionFailed": "Aksi tagihan gagal",
     "usageMinutesOf": "{used} / {limit} mnt",
@@ -65,7 +72,14 @@
     "monthlyEquivalentYearly": "${price}/bln, ditagih tahunan",
     "transferCancel": "Batalkan langganan",
     "transferCancelConfirm": "Batalkan perpanjangan langganan berikutnya? Masa yang sudah dibayar tetap tersedia.",
-    "transferCancelSuccess": "Perpanjangan berikutnya dibatalkan."
+    "transferCancelSuccess": "Perpanjangan berikutnya dibatalkan.",
+    "teamWorkspaceTitle": "Ruang kerja aktif: {team}",
+    "teamWorkspaceBody": "Penagihan, menit bersama, dan kursi ruang kerja ini dikelola di Pengaturan tim.",
+    "manageTeam": "Kelola tim & kursi",
+    "teamPriceMonthly": "${price}/bln + ${extraPrice}/kursi tambahan",
+    "teamPriceYearly": "${price}/thn + ${extraPrice}/kursi tambahan",
+    "teamSummary": "Termasuk {seats} kursi dan {hours} jam bersama/bln. Tiap kursi tambahan menambah +{extraHours} jam.",
+    "createTeamCta": "Buat tim"
   },
   "links": {
     "agentsTitle": "Agen & API",
@@ -73,7 +87,9 @@
     "socialTitle": "Akun sosial",
     "socialDescription": "Hubungkan YouTube, TikTok, dan Instagram untuk memublikasikan clip dan melacak performa",
     "creatorTitle": "Program kreator",
-    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu"
+    "creatorDescription": "Buat video tentang SupoClip, dapatkan Pro gratis dan kode untuk audiensmu",
+    "teamTitle": "Tim & ruang kerja",
+    "teamDescription": "Gabungkan jam video bulanan, kelola kursi, dan undang editor ke ruang kerja bersama"
   },
   "save": {
     "saved": "Preferensi berhasil disimpan!",
@@ -83,8 +99,14 @@
     "failed": "Gagal menyimpan preferensi"
   },
   "toasts": {
-    "upgraded": "Paketmu sudah di-upgrade. Nikmati ruang tambahannya!",
     "ready": "Semua siap. Saatnya buat clip!"
+  },
+  "thanks": {
+    "title": "Terima kasih!",
+    "body": "Kamu sekarang di {plan}: {minutes} video per bulan, klip dalam {resolution}.",
+    "bodyShort": "Kamu sekarang di {plan}. Saatnya membuat klip.",
+    "makeClip": "Buat klip",
+    "done": "Selesai"
   },
   "apiKeys": {
     "title": "Agen & API",
@@ -257,7 +279,9 @@
     "message": "Pembayaran terakhirmu gagal. Perbarui metode pembayaran agar paketmu tetap aktif.",
     "action": "Perbarui metode pembayaran",
     "failed": "Portal tagihan tidak bisa dibuka",
-    "paused": "Pembuatan clip dijeda sampai pembayaran ini berhasil."
+    "paused": "Pembuatan clip dijeda sampai pembayaran ini berhasil.",
+    "teamMessage": "Pembayaran terakhir timmu gagal. Perbarui metode pembayaran agar paket Tim tetap aktif.",
+    "teamAskOwner": "Minta pemilik tim untuk memperbarui metode pembayaran."
   },
   "cancel": {
     "scheduled": "Langgananmu dijadwalkan batal pada <strong>{date}</strong>.",
@@ -283,5 +307,57 @@
     "unsupported": "Belum didukung penuh (bahasa umum): ",
     "all": "Semua bahasa yang didukung ({count})",
     "fallback": "Karakter yang tidak ada memakai font cadangan dan bisa terlihat berbeda. Cakupan dicek dari file font ini; pratinjau caption untuk karakter yang jarang."
+  },
+  "emailChange": {
+    "title": "Akun",
+    "description": "Alamat email yang kamu gunakan untuk masuk.",
+    "label": "Alamat email",
+    "verified": "Terverifikasi",
+    "unverified": "Belum diverifikasi",
+    "action": "Ubah email",
+    "dialogTitle": "Ubah email kamu",
+    "stepOf": "Langkah {step} dari 2",
+    "intro": "Pertama, kami akan mengirim kode ke <strong>{email}</strong> untuk memastikan ini kamu.",
+    "unverifiedNote": "Alamat ini belum diverifikasi. Memasukkan kode juga akan memverifikasinya.",
+    "password": "Kata sandi saat ini",
+    "noPassword": "Akunmu tidak memiliki kata sandi, jadi kode inilah cara kamu membuktikan bahwa ini kamu.",
+    "sendCurrent": "Kirim kode",
+    "codeSent": "Masukkan kode 6 digit yang kami kirim ke <strong>{email}</strong>.",
+    "codeLabel": "Kode",
+    "codeHint": "Kode berlaku selama 10 menit. Periksa folder spam jika tidak masuk.",
+    "resend": "Kirim kode baru",
+    "resendIn": "Kode baru dalam {seconds} dtk",
+    "useDifferent": "Gunakan alamat lain",
+    "verify": "Verifikasi",
+    "confirm": "Ubah email",
+    "currentConfirmed": "Alamat kamu saat ini sudah dikonfirmasi.",
+    "newLabel": "Alamat email baru",
+    "newHint": "Kami akan mengirim kode ke sana. Email kamu baru berubah setelah kamu memasukkannya.",
+    "sendNew": "Kirim kode",
+    "finishing": "Kedua alamat sudah dikonfirmasi, tetapi kami tidak dapat memperbarui email di akun penagihanmu. Email kamu belum berubah.",
+    "retry": "Coba lagi",
+    "doneTitle": "Email diubah",
+    "done": "Sekarang kamu masuk dengan <strong>{email}</strong>. Tanda terima dan notifikasi juga dikirim ke sana.",
+    "doneDetails": "Kami mengeluarkanmu dari perangkat lain dan mengirim pemberitahuan ke {previous}.",
+    "close": "Selesai",
+    "errors": {
+      "generic": "Terjadi kesalahan. Silakan coba lagi.",
+      "passwordRequired": "Masukkan kata sandi kamu saat ini.",
+      "invalidPassword": "Kata sandi itu salah.",
+      "reauthRequired": "Demi keamanan, keluar lalu masuk lagi, kemudian ubah email kamu.",
+      "rateLimited": "Terlalu banyak percobaan. Coba lagi dalam {minutes} mnt.",
+      "cooldown": "Kode baru saja dikirim. Kamu bisa meminta kode lain dalam {seconds} detik.",
+      "noRequest": "Permintaan ini sudah kedaluwarsa atau diganti. Mulai lagi.",
+      "wrongCode": "Kode itu salah.",
+      "wrongCodeLeft": "Kode itu salah. {count, plural, =0 {Minta kode baru.} other {Sisa # percobaan.}}",
+      "codeExpired": "Kode itu sudah kedaluwarsa. Minta kode baru.",
+      "tooManyAttempts": "Terlalu banyak kode yang salah. Minta kode baru.",
+      "invalidEmail": "Masukkan alamat email yang valid.",
+      "sameEmail": "Itu sudah alamat email kamu.",
+      "emailTaken": "Alamat email itu sudah digunakan oleh akun lain.",
+      "sendFailed": "Kami tidak dapat mengirim email. Silakan coba lagi.",
+      "billingUpdateFailed": "Kami tidak dapat memperbarui email penagihanmu, jadi tidak ada yang berubah. Silakan coba lagi.",
+      "inProgress": "Perubahan emailmu sedang disimpan. Tunggu sebentar, lalu periksa lagi."
+    }
   }
 }

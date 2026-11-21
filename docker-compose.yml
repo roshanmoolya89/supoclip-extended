@@ -28,6 +28,7 @@ services:
         - POSTHOG_PROJECT_ID=${POSTHOG_PROJECT_ID:-}
         - POSTHOG_RELEASE_VERSION=${POSTHOG_RELEASE_VERSION:-}
     container_name: supoclip-frontend
+    cpus: ${FRONTEND_CPUS:-0}
     ports:
       # Keep the legacy port for deployments whose proxy already uses 3001.
       # .env.example selects 3107 for new self-hosted installations.
@@ -70,6 +71,12 @@ services:
       - STRIPE_DESTINATION_SCALE_ANNUAL_PRICE_ID=${STRIPE_DESTINATION_SCALE_ANNUAL_PRICE_ID:-}
       - STRIPE_DESTINATION_PRO_LEGACY_PRICE_IDS=${STRIPE_DESTINATION_PRO_LEGACY_PRICE_IDS:-}
       - STRIPE_DESTINATION_SCALE_LEGACY_PRICE_IDS=${STRIPE_DESTINATION_SCALE_LEGACY_PRICE_IDS:-}
+      - STRIPE_DESTINATION_TEAM_PRICE_ID=${STRIPE_DESTINATION_TEAM_PRICE_ID:-}
+      - STRIPE_DESTINATION_TEAM_ANNUAL_PRICE_ID=${STRIPE_DESTINATION_TEAM_ANNUAL_PRICE_ID:-}
+      - STRIPE_DESTINATION_TEAM_SEAT_PRICE_ID=${STRIPE_DESTINATION_TEAM_SEAT_PRICE_ID:-}
+      - STRIPE_DESTINATION_TEAM_SEAT_ANNUAL_PRICE_ID=${STRIPE_DESTINATION_TEAM_SEAT_ANNUAL_PRICE_ID:-}
+      - STRIPE_DESTINATION_TEAM_LEGACY_PRICE_IDS=${STRIPE_DESTINATION_TEAM_LEGACY_PRICE_IDS:-}
+      - STRIPE_DESTINATION_TEAM_SEAT_LEGACY_PRICE_IDS=${STRIPE_DESTINATION_TEAM_SEAT_LEGACY_PRICE_IDS:-}
       - STRIPE_DESTINATION_CREATOR_COUPON_ID=${STRIPE_DESTINATION_CREATOR_COUPON_ID:-}
       - STRIPE_DESTINATION_PROMOTION_CODE_MAP=${STRIPE_DESTINATION_PROMOTION_CODE_MAP:-}
       - STRIPE_PRICE_ID=${STRIPE_PRICE_ID}
@@ -79,6 +86,14 @@ services:
       - STRIPE_SCALE_ANNUAL_PRICE_ID=${STRIPE_SCALE_ANNUAL_PRICE_ID}
       - STRIPE_PRO_LEGACY_PRICE_IDS=${STRIPE_PRO_LEGACY_PRICE_IDS:-}
       - STRIPE_SCALE_LEGACY_PRICE_IDS=${STRIPE_SCALE_LEGACY_PRICE_IDS:-}
+      # Team plan: base subscription plus a per-seat add-on. Team workspaces stay
+      # closed on a hosted install until the base price is set.
+      - STRIPE_TEAM_PRICE_ID=${STRIPE_TEAM_PRICE_ID:-}
+      - STRIPE_TEAM_ANNUAL_PRICE_ID=${STRIPE_TEAM_ANNUAL_PRICE_ID:-}
+      - STRIPE_TEAM_SEAT_PRICE_ID=${STRIPE_TEAM_SEAT_PRICE_ID:-}
+      - STRIPE_TEAM_SEAT_ANNUAL_PRICE_ID=${STRIPE_TEAM_SEAT_ANNUAL_PRICE_ID:-}
+      - STRIPE_TEAM_LEGACY_PRICE_IDS=${STRIPE_TEAM_LEGACY_PRICE_IDS:-}
+      - STRIPE_TEAM_SEAT_LEGACY_PRICE_IDS=${STRIPE_TEAM_SEAT_LEGACY_PRICE_IDS:-}
       - NEXT_PUBLIC_PRO_PRICE_MONTHLY=${NEXT_PUBLIC_PRO_PRICE_MONTHLY:-9.99}
       - NEXT_PUBLIC_SCALE_PRICE_MONTHLY=${NEXT_PUBLIC_SCALE_PRICE_MONTHLY:-24.99}
       - NEXT_PUBLIC_PRO_PRICE_ANNUAL=${NEXT_PUBLIC_PRO_PRICE_ANNUAL:-99.90}
@@ -141,6 +156,8 @@ services:
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
       - ./backend/transitions:/app/transitions
+      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
+      - ./backend/fx_library:/app/fx_library
     environment:
       - BACKEND_RELOAD=${BACKEND_RELOAD:-true}
       - PYTHONPATH=/app
@@ -149,6 +166,11 @@ services:
       - POSTHOG_PROJECT_TOKEN=${POSTHOG_PROJECT_TOKEN:-}
       - POSTHOG_HOST=${POSTHOG_HOST:-https://eu.i.posthog.com}
       - DATABASE_URL=postgresql+asyncpg://supoclip:supoclip_password@postgres:5432/supoclip
+      # The API serves bursts of editor and SSE requests, so it gets a larger
+      # pool than the workers (default 5, no overflow). Budget in docs/configuration.md.
+      - DATABASE_POOL_SIZE=10
+      - DATABASE_MAX_OVERFLOW=5
+      - DATABASE_POOL_TIMEOUT_SECONDS=10
       - TEMP_DIR=/app/uploads
       - MEDIA_STORAGE=${MEDIA_STORAGE:-local}
       - MEDIA_S3_BUCKET=${MEDIA_S3_BUCKET:-}
@@ -170,6 +192,7 @@ services:
       - MEDIA_ORPHAN_GRACE_SECONDS=${MEDIA_ORPHAN_GRACE_SECONDS:-86400}
       - MEDIA_UPLOAD_CONCURRENCY=${MEDIA_UPLOAD_CONCURRENCY:-3}
       - MEDIA_UPLOAD_DAILY_LIMIT=${MEDIA_UPLOAD_DAILY_LIMIT:-20}
+      - MEDIA_UPLOAD_STALE_SECONDS=${MEDIA_UPLOAD_STALE_SECONDS:-10800}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
@@ -230,14 +253,16 @@ services:
       - MAX_VIDEO_DURATION=${MAX_VIDEO_DURATION:-5400}
       - MAX_SOURCE_PART_DURATION_SECONDS=${MAX_SOURCE_PART_DURATION_SECONDS:-${MAX_VIDEO_DURATION:-5400}}
       - MAX_SOURCE_VIDEO_DURATION_SECONDS=${MAX_SOURCE_VIDEO_DURATION_SECONDS:-43200}
-      - PRO_YOUTUBE_MAX_VIDEO_DURATION=${PRO_YOUTUBE_MAX_VIDEO_DURATION:-5400}
+      - PRO_YOUTUBE_MAX_VIDEO_DURATION=${PRO_YOUTUBE_MAX_VIDEO_DURATION:-7200}
       - SCALE_YOUTUBE_MAX_VIDEO_DURATION=${SCALE_YOUTUBE_MAX_VIDEO_DURATION:-10800}
+      - TEAM_YOUTUBE_MAX_VIDEO_DURATION=${TEAM_YOUTUBE_MAX_VIDEO_DURATION:-10800}
       - MAX_VIDEO_UPLOAD_BYTES=${MAX_VIDEO_UPLOAD_BYTES:-4000000000}
       - QUEUED_TASK_TIMEOUT_SECONDS=${QUEUED_TASK_TIMEOUT_SECONDS:-180}
       - DEFAULT_PROCESSING_MODE=${DEFAULT_PROCESSING_MODE:-fast}
       - MAX_CLIPS=${MAX_CLIPS:-10}
       - FAST_MODE_MAX_CLIPS=${FAST_MODE_MAX_CLIPS:-10}
       - SPEAKER_FRAMING=${SPEAKER_FRAMING:-true}
+      - GAMING_LAYOUT=${GAMING_LAYOUT:-off}
       - HOOK_FIRST_TEASER=${HOOK_FIRST_TEASER:-false}
       - ASSEMBLY_AI_SPEECH_MODEL=${ASSEMBLY_AI_SPEECH_MODEL:-}
       - FAST_MODE_TRANSCRIPT_MODEL=${FAST_MODE_TRANSCRIPT_MODEL:-universal-3-5-pro}
@@ -249,12 +274,19 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3107,http://sp.localhost:3107,http://supoclip.localhost:3107}
       - PRO_PLAN_MINUTE_LIMIT=${PRO_PLAN_MINUTE_LIMIT:-600}
       - SCALE_PLAN_MINUTE_LIMIT=${SCALE_PLAN_MINUTE_LIMIT:-1500}
+      - TEAM_PLAN_INCLUDED_SEATS=${TEAM_PLAN_INCLUDED_SEATS:-3}
+      - TEAM_PLAN_MINUTE_LIMIT=${TEAM_PLAN_MINUTE_LIMIT:-3600}
+      - TEAM_EXTRA_SEAT_MINUTE_LIMIT=${TEAM_EXTRA_SEAT_MINUTE_LIMIT:-900}
+      - TEAM_PLAN_AI_EDIT_LIMIT=${TEAM_PLAN_AI_EDIT_LIMIT:-300}
       - AWS_REGION=${AWS_REGION}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - "SES_FROM_EMAIL=${SES_FROM_EMAIL:-SupoClip <onboarding@example.com>}"
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:3107}
       - DISCORD_FEEDBACK_WEBHOOK_URL=${DISCORD_FEEDBACK_WEBHOOK_URL}
+      # Hermes assistant route for every feedback submission (docs/feedback.md)
+      - HERMES_FEEDBACK_WEBHOOK_URL=${HERMES_FEEDBACK_WEBHOOK_URL:-}
+      - HERMES_FEEDBACK_WEBHOOK_SECRET=${HERMES_FEEDBACK_WEBHOOK_SECRET:-}
       # Cancellation reviews: Stripe signing secrets per account (no Stripe API key)
       - STRIPE_CANCELLATION_WEBHOOK_SECRETS=${STRIPE_CANCELLATION_WEBHOOK_SECRETS:-}
       - STRIPE_SOURCE_ACCOUNT_ID=${STRIPE_SOURCE_ACCOUNT_ID:-}
@@ -282,6 +314,19 @@ services:
       - WORKFLOW_TOPIC_MAX_CLIPS=${WORKFLOW_TOPIC_MAX_CLIPS:-15}
       - WORKFLOW_PLAN_TIMEOUT_SECONDS=${WORKFLOW_PLAN_TIMEOUT_SECONDS:-1800}
       - WORKFLOW_FULL_CONTEXT_MAX_WORDS=${WORKFLOW_FULL_CONTEXT_MAX_WORDS:-}
+      # Dynamic edits (edit_fx/env.py is the only reader). FX_RUNTIME=off is the kill switch (FX render at level safe).
+      - EDIT_PLAN_LLM=${EDIT_PLAN_LLM:-}
+      - EDIT_PLAN_TIMEOUT_SECONDS=${EDIT_PLAN_TIMEOUT_SECONDS:-45}
+      - EDIT_PLAN_DAILY_LIMIT=${EDIT_PLAN_DAILY_LIMIT:-100}
+      - FX_RUNTIME=${FX_RUNTIME:-deno}
+      - FX_DENO_BIN=${FX_DENO_BIN:-deno}
+      - FX_WARP=${FX_WARP:-on}
+      - FX_RENDER_TIMEOUT_SECONDS=${FX_RENDER_TIMEOUT_SECONDS:-}
+      - FX_LIBRARY_DIR=${FX_LIBRARY_DIR:-/app/fx_library}
+      - FX_LOUDNORM=${FX_LOUDNORM:-static}
+      - FX_CHAIN_MODE=${FX_CHAIN_MODE:-pipe}
+      - REACTIONS_PROVIDER=${REACTIONS_PROVIDER:-off}
+      - GIPHY_API_KEY=${GIPHY_API_KEY:-}
       - DISCORD_SALES_WEBHOOK_URL=${DISCORD_SALES_WEBHOOK_URL}
     restart: unless-stopped
     extra_hosts:
@@ -349,6 +394,8 @@ services:
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
       - ./backend/transitions:/app/transitions
+      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
+      - ./backend/fx_library:/app/fx_library
     environment: &worker-environment
       - PYTHONPATH=/app
       - PYTHONUNBUFFERED=1
@@ -377,6 +424,7 @@ services:
       - MEDIA_ORPHAN_GRACE_SECONDS=${MEDIA_ORPHAN_GRACE_SECONDS:-86400}
       - MEDIA_UPLOAD_CONCURRENCY=${MEDIA_UPLOAD_CONCURRENCY:-3}
       - MEDIA_UPLOAD_DAILY_LIMIT=${MEDIA_UPLOAD_DAILY_LIMIT:-20}
+      - MEDIA_UPLOAD_STALE_SECONDS=${MEDIA_UPLOAD_STALE_SECONDS:-10800}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
@@ -435,6 +483,9 @@ services:
       - CANCELLATION_REVIEW_MODEL=${CANCELLATION_REVIEW_MODEL:-claude-sonnet-5-5}
       - CANCELLATION_REPORT_WEBHOOK_URL=${CANCELLATION_REPORT_WEBHOOK_URL:-}
       - CANCELLATION_REPORT_WEBHOOK_SECRET=${CANCELLATION_REPORT_WEBHOOK_SECRET:-}
+      # Feedback outbox (cron worker): the Hermes assistant route, same values as the API
+      - HERMES_FEEDBACK_WEBHOOK_URL=${HERMES_FEEDBACK_WEBHOOK_URL:-}
+      - HERMES_FEEDBACK_WEBHOOK_SECRET=${HERMES_FEEDBACK_WEBHOOK_SECRET:-}
       - STRIPE_SOURCE_ACCOUNT_ID=${STRIPE_SOURCE_ACCOUNT_ID:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
       - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
@@ -444,14 +495,16 @@ services:
       - MAX_VIDEO_DURATION=${MAX_VIDEO_DURATION:-5400}
       - MAX_SOURCE_PART_DURATION_SECONDS=${MAX_SOURCE_PART_DURATION_SECONDS:-${MAX_VIDEO_DURATION:-5400}}
       - MAX_SOURCE_VIDEO_DURATION_SECONDS=${MAX_SOURCE_VIDEO_DURATION_SECONDS:-43200}
-      - PRO_YOUTUBE_MAX_VIDEO_DURATION=${PRO_YOUTUBE_MAX_VIDEO_DURATION:-5400}
+      - PRO_YOUTUBE_MAX_VIDEO_DURATION=${PRO_YOUTUBE_MAX_VIDEO_DURATION:-7200}
       - SCALE_YOUTUBE_MAX_VIDEO_DURATION=${SCALE_YOUTUBE_MAX_VIDEO_DURATION:-10800}
+      - TEAM_YOUTUBE_MAX_VIDEO_DURATION=${TEAM_YOUTUBE_MAX_VIDEO_DURATION:-10800}
       - MAX_VIDEO_UPLOAD_BYTES=${MAX_VIDEO_UPLOAD_BYTES:-4000000000}
       - QUEUED_TASK_TIMEOUT_SECONDS=${QUEUED_TASK_TIMEOUT_SECONDS:-180}
       - DEFAULT_PROCESSING_MODE=${DEFAULT_PROCESSING_MODE:-fast}
       - MAX_CLIPS=${MAX_CLIPS:-10}
       - FAST_MODE_MAX_CLIPS=${FAST_MODE_MAX_CLIPS:-10}
       - SPEAKER_FRAMING=${SPEAKER_FRAMING:-true}
+      - GAMING_LAYOUT=${GAMING_LAYOUT:-off}
       - HOOK_FIRST_TEASER=${HOOK_FIRST_TEASER:-false}
       - ASSEMBLY_AI_SPEECH_MODEL=${ASSEMBLY_AI_SPEECH_MODEL:-}
       - FAST_MODE_TRANSCRIPT_MODEL=${FAST_MODE_TRANSCRIPT_MODEL:-universal-3-5-pro}
@@ -462,6 +515,10 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:3107,http://sp.localhost:3107,http://supoclip.localhost:3107}
       - PRO_PLAN_MINUTE_LIMIT=${PRO_PLAN_MINUTE_LIMIT:-600}
       - SCALE_PLAN_MINUTE_LIMIT=${SCALE_PLAN_MINUTE_LIMIT:-1500}
+      - TEAM_PLAN_INCLUDED_SEATS=${TEAM_PLAN_INCLUDED_SEATS:-3}
+      - TEAM_PLAN_MINUTE_LIMIT=${TEAM_PLAN_MINUTE_LIMIT:-3600}
+      - TEAM_EXTRA_SEAT_MINUTE_LIMIT=${TEAM_EXTRA_SEAT_MINUTE_LIMIT:-900}
+      - TEAM_PLAN_AI_EDIT_LIMIT=${TEAM_PLAN_AI_EDIT_LIMIT:-300}
       - AWS_REGION=${AWS_REGION}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
@@ -491,7 +548,21 @@ services:
       - WORKFLOW_TOPIC_MAX_CLIPS=${WORKFLOW_TOPIC_MAX_CLIPS:-15}
       - WORKFLOW_PLAN_TIMEOUT_SECONDS=${WORKFLOW_PLAN_TIMEOUT_SECONDS:-1800}
       - WORKFLOW_FULL_CONTEXT_MAX_WORDS=${WORKFLOW_FULL_CONTEXT_MAX_WORDS:-}
+      # Dynamic edits (edit_fx/env.py is the only reader). FX_RUNTIME=off is the kill switch (FX render at level safe).
+      - EDIT_PLAN_LLM=${EDIT_PLAN_LLM:-}
+      - EDIT_PLAN_TIMEOUT_SECONDS=${EDIT_PLAN_TIMEOUT_SECONDS:-45}
+      - EDIT_PLAN_DAILY_LIMIT=${EDIT_PLAN_DAILY_LIMIT:-100}
+      - FX_RUNTIME=${FX_RUNTIME:-deno}
+      - FX_DENO_BIN=${FX_DENO_BIN:-deno}
+      - FX_WARP=${FX_WARP:-on}
+      - FX_RENDER_TIMEOUT_SECONDS=${FX_RENDER_TIMEOUT_SECONDS:-}
+      - FX_LIBRARY_DIR=${FX_LIBRARY_DIR:-/app/fx_library}
+      - FX_LOUDNORM=${FX_LOUDNORM:-static}
+      - FX_CHAIN_MODE=${FX_CHAIN_MODE:-pipe}
+      - REACTIONS_PROVIDER=${REACTIONS_PROVIDER:-off}
+      - GIPHY_API_KEY=${GIPHY_API_KEY:-}
       - VIDEO_JOB_USER_CONCURRENCY=${VIDEO_JOB_USER_CONCURRENCY:-1}
+      - VIDEO_JOB_TEAM_CONCURRENCY=${VIDEO_JOB_TEAM_CONCURRENCY:-3}
       - VIDEO_JOB_DEFER_SECONDS=${VIDEO_JOB_DEFER_SECONDS:-20}
       - UPLOAD_COPY_WAIT_SECONDS=${UPLOAD_COPY_WAIT_SECONDS:-1800}
       - QUEUE_DELAY_ALERT_SECONDS=${QUEUE_DELAY_ALERT_SECONDS:-600}
@@ -509,7 +580,7 @@ services:
         condition: service_healthy
 
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.tasks.WorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.healthcheck", "supoclip_tasks"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -536,6 +607,8 @@ services:
       - clips:/app/clips
       - ./backend/fonts:/app/fonts
       - ./backend/transitions:/app/transitions
+      # Drop-in SFX and music beds (FX_LIBRARY_DIR); every render machine mounts the same library.
+      - ./backend/fx_library:/app/fx_library
     environment: *worker-environment
     restart: unless-stopped
     depends_on:
@@ -544,7 +617,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.cron_worker.CronWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.healthcheck", "supoclip_cron"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -573,7 +646,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", ".venv/bin/arq", "--check", "src.workers.ai_worker.AIWorkerSettings"]
+      test: ["CMD", ".venv/bin/python", "-m", "src.workers.healthcheck", "supoclip_ai"]
       interval: 30s
       timeout: 10s
       retries: 3

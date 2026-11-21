@@ -17,16 +17,29 @@
       "featureCrop": "人脸感知的 9:16 竖屏裁切",
       "featureCaptions": "逐词同步的动画字幕",
       "featureExports": "导出到 YouTube Shorts、TikTok 和 Instagram Reels",
-      "featureSelfHost": "开源自托管",
-      "offerCategory": "自托管开源版本",
+      "featureSelfHost": "非商业用途和个人创作者可免费自托管",
+      "offerCategory": "提供供非商业用途和个人创作者自托管的源代码",
       "ios": "SupoClip iOS 应用：在 iPhone 上把长视频剪成带字幕的竖屏短片。",
       "website": "面向短视频内容的开源 AI 视频剪辑。"
     }
   },
+  "community": {
+    "eyebrow": "Discord 上的 SupoClip",
+    "title": "和大家一起剪出更好的短片。",
+    "body": "请大家看看你的剪辑，交流编辑技巧，也欢迎告诉我们如何改进 SupoClip。",
+    "join": "在 Discord 上加入",
+    "activities": {
+      "showcase": "分享短片并获取反馈",
+      "tips": "交流剪辑技巧",
+      "ideas": "为功能创意投票"
+    }
+  },
   "footer": {
     "tagline": "开源 AI 视频剪辑工具。使用托管应用，或在你自己的基础设施上运行。",
+    "licenseNotice": "个人创作者可以免费自托管并变现。公司、代理机构和付费托管须获得<license>书面许可</license>。",
     "github": "GitHub",
     "ios": "iOS 应用",
+    "discord": "Discord 社区",
     "columns": {
       "guides": "指南",
       "compare": "对比",
@@ -144,6 +157,12 @@
       "label": "Twitch VOD to Shorts",
       "description": "Review spoken highlights, preserve gameplay context, and export vertical clips."
     },
+    "blog_how_to_clip_gta_6": {
+      "eyebrow": "GTA 6 剪辑",
+      "title": "如何剪辑 GTA 6",
+      "label": "剪辑 GTA 6",
+      "description": "剪辑活动的实际收益、Rockstar 的规则，以及从直播回放到竖屏短片的完整流程。"
+    },
     "blog_repurpose_webinar_clips": {
       "eyebrow": "Webinar repurposing",
       "title": "Repurpose a webinar into social media clips",
@@ -170,6 +189,9 @@
     },
     "faq": {
       "label": "常见问题"
+    },
+    "examples": {
+      "label": "示例片段"
     }
   },
   "nav": {
@@ -186,7 +208,8 @@
     "openHosted": "打开托管应用",
     "toggleMenu": "打开或关闭菜单",
     "publishing": "发布",
-    "faq": "常见问题"
+    "faq": "常见问题",
+    "examples": "示例"
   },
   "hero": {
     "badge": "开源，可自托管。也有 iPhone 版。",
@@ -297,6 +320,61 @@
         "description": "一键导出 Shorts、TikTok 和 Reels 格式，需要时自动加入空镜素材。"
       }
     }
+  },
+  "dynamicEdits": {
+    "eyebrow": "动态剪辑",
+    "title": "像专业剪辑师剪出来的片段",
+    "body": "选择剪辑强度，AI 会找出关键时刻，并配上字幕、推近镜头、音效和音乐。同一个片段，四种效果：播放时随时切换。",
+    "switcherLabel": "剪辑强度",
+    "intensity": {
+      "off": {
+        "label": "关闭",
+        "description": "干净的剪辑和你常用的字幕，不加任何效果。"
+      },
+      "subtle": {
+        "label": "轻微",
+        "description": "播客切片的感觉：偶尔换一下构图，底下垫着轻柔的音乐。"
+      },
+      "bold": {
+        "label": "强烈",
+        "description": "Hormozi 风格的推近镜头并保持住，逐字字幕把关键词放进色块，偶尔在剪切点加一下音效。"
+      },
+      "max": {
+        "label": "极致",
+        "description": "MrBeast 风格的醒目字幕，更多的重新构图和推镜，剪切点闪白，加上音效和背景音乐。"
+      }
+    },
+    "player": {
+      "label": "{intensity}强度的片段",
+      "play": "播放",
+      "pause": "暂停",
+      "mute": "静音",
+      "unmute": "打开声音",
+      "tapForSound": "点击开启声音"
+    },
+    "broll": {
+      "title": "极致强度，加 B-roll 素材",
+      "caption": "节目自带的空镜画面铺满竖屏，不再缩成一条细带，字幕、音效和音乐照常叠在上面。"
+    },
+    "points": {
+      "captions": {
+        "title": "逐字出现的字幕",
+        "description": "动画字幕样式可以把关键词放进色块、掉落一个表情符号，或者把一个词藏到说话人头部后面。脏话会被哔掉，并显示为 f***。"
+      },
+      "motion": {
+        "title": "踩着节奏推近和换构图",
+        "description": "AI 挑出关键的句子，画面就在那一刻推近、切到更近的景别或闪白。"
+      },
+      "sound": {
+        "title": "垫在人声下面的音效和音乐",
+        "description": "剪切点上的音效，加上贴合片段情绪的背景音乐，从舒缓到激烈，混在每个字的下面。"
+      },
+      "studio": {
+        "title": "一切都能再改",
+        "description": "可以修改已有片段的剪辑强度，也可以在剪辑工作室里微调单个效果。"
+      }
+    },
+    "source": "两段片段均由 SupoClip 根据 <link>{title}</link> 生成。"
   },
   "editor": {
     "eyebrow": "编辑器",
@@ -421,7 +499,28 @@
     },
     "publishPlatforms": "发布片段到 YouTube Shorts 和 TikTok",
     "schedulingPlatforms": "定时发布片段到 YouTube Shorts 和 TikTok",
-    "schedulingSoon": "定时发布到 Instagram"
+    "schedulingSoon": "定时发布到 Instagram",
+    "team": {
+      "badge": "团队与机构",
+      "description": "适合切片团队、MCN 机构及配备剪辑师的创作者。",
+      "seatAddon": "含 {seats} 个席位 · 额外席位 +${price}（+{hours} 小时）",
+      "seatsLabel": "{count} 个席位",
+      "decreaseSeats": "减少席位",
+      "increaseSeats": "增加席位",
+      "cta": "创建团队",
+      "features": {
+        "pooledHours": "每月 {hours} 小时共享视频时长",
+        "seats": "{seats} 个席位及共享切片库",
+        "quality": "Full HD {resolution} 切片 · 单个视频最长 {hours} 小时",
+        "sharedWorkspace": "社交定时发布与每月 {aiEdits} 次共享 AI 编辑",
+        "roles": "所有者、管理员与成员权限 + 更高并发处理",
+        "aiEdits": "每月 {aiEdits} 次共享 AI 编辑"
+      }
+    },
+    "limits": {
+      "monthly": "每月视频时长",
+      "perVideo": "单个视频最长"
+    }
   },
   "faq": {
     "eyebrow": "常见问题",
@@ -438,7 +537,7 @@
       },
       "minutes": {
         "question": "分钟数如何计算？",
-        "answer": "方案按处理的原视频分钟数计量，而不是按片段数。Pro 每月包含 {proHours} 小时，Creator 包含 {creatorHours} 小时。一个 30 分钟的视频消耗 30 分钟，无论剪出多少片段。额度每月重置，年付方案也一样。"
+        "answer": "方案按处理的原视频分钟数计量，而不是按片段数。Pro 每月包含 {proHours} 小时，Creator 包含 {creatorHours} 小时。一个 30 分钟的视频消耗 30 分钟，无论剪出多少片段。额度每月重置，年付方案也一样。单个视频在 Pro 上最长 {proMinutes} 分钟，在 Creator 上最长 {creatorMinutes} 分钟。"
       },
       "publishing": {
         "question": "SupoClip 能发布到 TikTok 和 Instagram 吗？",
@@ -454,7 +553,7 @@
       },
       "selfHost": {
         "question": "自托管真的免费吗？",
-        "answer": "是的。SupoClip 以 AGPL-3.0 协议开源，用 Docker Compose 就能在你自己的机器上运行。你只需为自己选择的转写和 AI 服务付费（如果有的话）。"
+        "answer": "SupoClip 允许非商业用途的自托管和分支；个人创作者也可以自托管，为自己的变现频道制作短片。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。"
       },
       "cancel": {
         "question": "可以随时取消吗？",
@@ -463,13 +562,13 @@
     }
   },
   "openSource": {
-    "badge": "AGPL-3.0 许可",
+    "badge": "SupoClip 非商业源代码许可",
     "title": "公开构建",
-    "body": "完全开源。在你的基础设施上自托管，贡献功能，或者 fork 之后改成你自己的。",
+    "body": "提供供非商业用途和个人创作者自托管的源代码",
     "commandLabel": "自托管",
     "comment": "# 在 .env 中添加转录和 LLM 服务商",
     "facts": {
-      "license": "AGPL-3.0 许可，所有代码都在 GitHub 上",
+      "license": "SupoClip 允许非商业用途的自托管和分支；个人创作者也可以自托管，为自己的变现频道制作短片。公司、代理机构、客户委托工作和付费托管须事先获得 Shiori LLC 的书面许可。",
       "docker": "一条 Docker Compose 命令即可自行部署",
       "models": "自选模型：Gemini、OpenAI、Anthropic 或 Ollama"
     },
@@ -483,7 +582,7 @@
   },
   "cta": {
     "title": "你的下一条视频，已经是一周的内容。",
-    "body": "粘贴一个链接，看看 SupoClip 能找到什么。使用托管版应用，或免费自托管开源版本。"
+    "body": "粘贴一个链接，看看 SupoClip 能找到什么。使用托管版应用，或以非商业用途或个人创作者身份免费自托管。"
   },
   "faqPage": {
     "title": "语言、字幕与剪辑",

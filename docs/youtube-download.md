@@ -14,7 +14,9 @@ When the modest https audio download fails with HTTP 403 or yt-dlp's "unable to 
 
 The HLS retry does not pass a format string such as `bestaudio[protocol^=m3u8]`. A format string can make yt-dlp hand the playlist to ffmpeg, which would leave from the server IP. The retry selects one format and downloads it with the native client. Player clients stay at yt-dlp defaults, so an info response that listed no HLS formats cannot be repaired here. `--download-sections` is still not used.
 
-Audio and individual section downloads retry a transient timeout or proxy connection failure once with fresh metadata and a new session. The extra attempt has a 60-second deadline and shares the original byte allowance, including bytes spent on failed attempts. Completed sections remain cached. Budget failures, unsupported formats, private videos and bot checks do not trigger this transport retry. The existing HLS-on-403 recovery and provider fallbacks remain in place.
+Long selections are requested in windows of up to 60 seconds of source video. Each window is saved as soon as it completes, including any extra frames in the final source fragment. A retry reuses those saved windows.
+
+Audio and individual windows retry a transient timeout or proxy connection failure once with fresh metadata and a new session. An audio retry has a 60-second deadline. For a window, 60 seconds without new media bytes triggers recovery. A window that keeps receiving bytes may use the time remaining in that provider's overall allowance for the window (six minutes by default), including on the retry. All attempts count against the same job byte allowance.
 
 Without a proxy, ordinary YouTube jobs download and cache a full file capped at 1080p. For highlights from a selected section or a split recording, the worker first tries timed audio fragments for each part, then fetches video for the selected highlights. Both transfers share the job's byte limit. The saved transcript and analysis remain reusable on retry. Incompatible formats use the existing part download. If the section cannot be fetched, configured shared media storage allows a bounded full download to be reused across parts. Otherwise, upload the video file.
 
@@ -42,6 +44,38 @@ regenerated, while an existing full source remains available.
 If a format cannot be sliced, the job tries a bounded full 1080p download through the proxy. A proxy network failure skips that repeat attempt. With a proxy configured, the fallback order is always **proxy → API Router → Apify primary (Titan in production) → configured emergency actors → direct yt-dlp**, regardless of the legacy primary-provider setting. `APIFY_EXPENSIVE_FALLBACKS` defaults to `false`, so only the primary Apify actor runs. Production explicitly enables Marielise then Scraper One with a shared $1 Apify budget and a $0.50 per-actor ceiling (Titan keeps its smaller $0.03 cap). The spending allowance is shared, not reset between actors. Leave high-cap actors (marielise.dev, scraper_one, dami_studio, and anything else with a multi-dollar run cap) out of `APIFY_YOUTUBE_FALLBACK_ACTORS` unless that flag is `true`. Actor ids stay in private environment configuration.
 
 Proxy attempts and API Router default to 300 seconds each (`YOUTUBE_PROXY_TIMEOUT_SECONDS` and `RAPIDAPI_YOUTUBE_TIMEOUT_SECONDS`). Proxy socket requests and progress checks honor the attempt deadline. One transport retry and one allowed-region retry are permitted, within an overall limit of the initial timeout plus 60 seconds. A region retry can use the remaining overall allowance; it is not limited to a new 60-second transfer. Once retries are exhausted, independent providers can take over. Full-file proxy attempts use private temporary directories so cleanup cannot remove another job's media or a saved transcript. Production actor run timeouts are 300 seconds, with a separate bounded allowance for file transfer and verification. The worker job deadline is independent of actor deadlines.
+
+## Part of a long video
+
+A task with a picked part (`source.start_seconds`/`end_seconds`, see
+`docs/api-reference.md`) only pays for that part:
+
+1. **Audio of the part only.** With a proxy, the job reuses cached full-length
+   audio when another job left it; otherwise it selects an HLS audio rendition,
+   reads its timed playlist through the proxy and fetches only the fragments
+   under the part (`youtube_download_kind=audio_section`). The few seconds of the
+   first and last fragment outside the part are cut locally. Formats without
+   timed fragments fall back to the modest full audio (cached for later jobs),
+   cut locally. A 2-hour part of an 8-hour stream costs about 2 hours of audio.
+2. **Sections as usual.** Clips are chosen from the part, moved onto the
+   video's own timeline, and fetched as padded sections like any other job.
+3. **Fallback.** If neither audio path works, the full-file chain runs and the
+   part's audio is cut from the downloaded file. Apify actors cannot fetch a
+   time range, and the budget actor refuses videos longer than the largest plan
+   limit, so very long streams rely on the proxy path.
+4. **Twitch and Kick.** The audio-only HLS rendition (Kick: the smallest video
+   rendition) is fetched for the part's fragments only; a VOD that can't be
+   sliced is downloaded whole and cut locally.
+5. **Uploads.** The upload stays whole. The part's audio is cut from it before
+   transcription and clips render from the original file.
+
+The part's transcript is kept apart from the video's: it has its own
+processing-cache and checkpoint keys, is written only beside this job's own
+files (never beside a cached full download or a shared upload), and is never
+backed up as the video's canonical word timings. Its analysis is not cached,
+since the stored segments are already on the video's timeline. The clip
+studio reads a part's word timings from the task's checkpoint when the file
+it downloads for editing has none.
 
 ## Generation recovery
 

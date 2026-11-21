@@ -1,5 +1,12 @@
 # Current Session State & Handoff Index
 
+## In review — Upstream merge (2026-11-21)
+
+- **Work Completed**: Resolved and staged the merge. Verified animated captions, workspace-scoped scheduling, dynamic edits on split tasks, and the team section picker. Rebuilt the images, passed frontend, MCP, and browser suites, and reproduced the remaining Linux interview test failure on upstream. Removed the comparison worktrees. See the [merge plan](active/merge-upstream-2026-11-21.md) for test results.
+- **Priority Note**: Get explicit approval before committing the merge. The existing local Compose project serves its previous images until the merged images are brought up. The Google OAuth client needs the localhost callback before the YouTube connection can complete.
+- **Next Task to Handle**: Commit after approval, then rebuild the local Compose project and verify YouTube OAuth. Resume [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) after the merge.
+- **Handoff Checklist**: `MERGE_HEAD` and the pre-merge backup branch are available. The staged changes are ready for review and `.env` is ignored. The existing local Compose project is healthy and the disposable services have been removed.
+
 ## Completed — Source batch empty part (2026-11-21)
 
 - **Work Completed**: Verified that the reported task had no assigned highlights and the batch had ten saved highlights across five other parts. The empty part now links to the full batch. Two focused Playwright tests, four changelog tests, and `make check` passed. The local changelog renders the entry. [Archived plan](archive/source-batch-empty-part.md)

@@ -22,7 +22,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  editDuration,
+  finalDuration,
+  mappedFx,
   outputSize,
   timecode,
   type EditDocument,
@@ -32,6 +33,12 @@ import {
 import { useSession } from "@/lib/auth-client";
 import { trackClipExport } from "@/lib/clip-export-tracking";
 import { exportDraft } from "@/lib/editor/export-draft";
+import {
+  BROWSER_EXPORT_REFUSAL_MESSAGES,
+  browserExportRefusal,
+  type BrowserExportRefusal,
+} from "@/lib/fx/offline-mix";
+import { singleFlight } from "@/lib/editor/single-flight";
 import { editorRequest } from "./use-editor";
 import { editorMessage } from "./studio-ui";
 import { toast } from "sonner";
@@ -50,6 +57,12 @@ export interface ClipSummary {
   workflow_role?: string | null;
   workflow_meta?: WorkflowMeta;
 }
+/** The draft adds sound of its own (sound effects, bleeps or music) on top of the voice. */
+export function hasEditAudio(doc: EditDocument): boolean {
+  if (!doc.fx) return false;
+  return !!doc.fx.music || mappedFx(doc).some((cue) => cue.kind === "sfx" || cue.kind === "bleep");
+}
+
 interface Job extends ExportJob {
   endpoint: string;
   clipOrder: number;
@@ -111,7 +124,15 @@ export function ExportPanel({
   const controller = useRef<AbortController | null>(null);
   const endpoint = `/api/tasks/${taskId}/clips/${clip.id}/editor`;
   const size = outputSize(doc, asset.width, asset.height),
-    duration = editDuration(doc);
+    // Speed ramps and freeze frames change the length: show the finished clip's.
+    duration = finalDuration(doc);
+  // Dynamic edits only the server renders (speed ramps, freezes, reactions, text behind the speaker).
+  const refusal = browserExportRefusal(doc);
+  const refusalText = (reason: BrowserExportRefusal) => t(`export.refusal.${reason}`);
+  // A draft that only the server can render never stays on browser export.
+  useEffect(() => {
+    if (refusal && mode === "browser" && !busy) setMode("server");
+  }, [refusal, mode, busy]);
   useEffect(() => {
     if (!open) return;
     let stopped = false;
@@ -142,11 +163,14 @@ export function ExportPanel({
       stopped = true;
     };
   }, [open, size.width, size.height, preset, asset.hasAudio]);
-  const refresh = useCallback(async () => {
+  // One refresh is one editor GET per clip. Ticks must not stack up behind a
+  // slow response, or each one adds another burst for the backend.
+  const [flight] = useState(singleFlight);
+  const load = useCallback(async (signal: AbortSignal) => {
     const results = await Promise.allSettled(
       clips.map(async (c) => {
         const url = `/api/tasks/${taskId}/clips/${c.id}/editor`;
-        const state = await editorRequest<EditorState>(url);
+        const state = await editorRequest<EditorState>(url, "GET", undefined, signal);
         return (state.jobs || []).map((job) => ({
           ...job,
           endpoint: url,
@@ -154,17 +178,28 @@ export function ExportPanel({
         }));
       }),
     );
+    // Closed or unmounted while this was loading.
+    if (signal.aborted) return;
     const fulfilled = results.filter(
       (r): r is PromiseFulfilledResult<Job[]> => r.status === "fulfilled",
     );
     if (fulfilled.length) setJobs(fulfilled.flatMap((r) => r.value));
   }, [clips, taskId]);
+  const refresh = useCallback(() => flight(load), [flight, load]);
   useEffect(() => {
     if (!open) return;
     void refresh();
-    const timer = setInterval(() => void refresh(), 3000);
-    return () => clearInterval(timer);
-  }, [open, refresh]);
+    const timer = setInterval(
+      () => void flight(load, { skipIfBusy: true }),
+      3000,
+    );
+    return () => {
+      clearInterval(timer);
+      flight.reset();
+    };
+  }, [open, refresh, flight, load]);
+  // Also covers a refresh started while the panel was closed.
+  useEffect(() => () => flight.reset(), [flight]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (!busy || mode !== "browser") return;
@@ -211,8 +246,11 @@ export function ExportPanel({
         );
       }
     } catch (e) {
-      if (!control.signal.aborted)
-        setError(e instanceof Error ? editorMessage(t, e.message) : t("errors.exportFailed"));
+      if (!control.signal.aborted) {
+        const reason = (Object.keys(BROWSER_EXPORT_REFUSAL_MESSAGES) as BrowserExportRefusal[])
+          .find((key) => e instanceof Error && e.message === BROWSER_EXPORT_REFUSAL_MESSAGES[key]);
+        setError(reason ? refusalText(reason) : e instanceof Error ? editorMessage(t, e.message) : t("errors.exportFailed"));
+      }
       else toast.info(t("export.cancelled"));
     } finally {
       setBusy(false);
@@ -221,17 +259,17 @@ export function ExportPanel({
       controller.current = null;
     }
   };
+  const voice = !asset.hasAudio
+    ? null
+    : doc.muted
+      ? t("export.muted")
+      : t("export.volume", { volume: Math.round(doc.volume * 100) });
+  const editAudio = hasEditAudio(doc) ? t("export.editAudio") : null;
+  const audioSummary = voice && editAudio ? `${voice} · ${editAudio}` : voice ?? editAudio ?? t("export.noAudio");
   const summary = [
     [t("export.resolution"), `${size.width} × ${size.height}`],
     [t("export.duration"), timecode(duration)],
-    [
-      t("export.audio"),
-      !asset.hasAudio
-        ? t("export.noAudio")
-        : doc.muted
-          ? t("export.muted")
-          : t("export.volume", { volume: Math.round(doc.volume * 100) }),
-    ],
+    [t("export.audio"), audioSummary],
     [
       t("export.estimatedSize"),
       t("export.sizeValue", {
@@ -251,10 +289,12 @@ export function ExportPanel({
       id: "browser",
       Icon: Monitor,
       title: t("export.onDevice"),
-      detail: browserSupport
-        ? t(`export.browser.${browserSupport.kind}`)
-        : t("export.checking"),
-      disabled: busy || !browserSupport?.supported,
+      detail: refusal
+        ? refusalText(refusal)
+        : browserSupport
+          ? t(`export.browser.${browserSupport.kind}`)
+          : t("export.checking"),
+      disabled: busy || !!refusal || !browserSupport?.supported,
     },
   ];
   return (
@@ -361,7 +401,7 @@ export function ExportPanel({
               </Button>
             )}
             <Button
-              disabled={mode === "browser" && !browserSupport?.supported}
+              disabled={mode === "browser" && (!!refusal || !browserSupport?.supported)}
               onClick={() => void start(false)}
               className="sm:flex-1"
             >

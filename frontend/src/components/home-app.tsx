@@ -1,16 +1,18 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, Megaphone, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X,
+  Info, ListOrdered, Loader2, Megaphone, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
-import { FeatureTourHost } from "@/components/feature-tour";
+import { Disclosure } from "@/components/disclosure";
+import { CaptionStyleCanvas, CaptionStyleTiles, type CaptionStyleOption } from "@/components/caption-style-tiles";
+import { EditIntensity, useEditStylesInfo } from "@/components/edit-intensity";
 import { OUTPUT_FORMATS, parseCreateSettings, type CreateSettings, type LengthWorkflow, type OutputFormat } from "@/lib/create-settings";
 import { VideoSourceIcon } from "@/components/video-source-icon";
 import { availableWorkflows, useWorkflowsInfo, WorkflowPicker } from "@/components/workflow-picker";
@@ -19,25 +21,29 @@ import { FONT_SEARCH_THRESHOLD, formatUploadLimit, getYouTubeThumbnailUrl, maxVi
 import { AppShell } from "@/components/app/app-shell";
 import { GenerationCard } from "@/components/app/generation-card";
 import { VideoDownloadStatus } from "@/components/app/video-download-status";
+import { SourceRangePicker } from "@/components/source-range-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PaymentFailedBanner } from "@/components/payment-failed-banner";
 import { SubscriptionCancelBanner } from "@/components/subscription-cancel-banner";
-import { UpgradeDialog, UpgradeNudge, getUpgradeState, upgradeReasonForError, useBillingPlanText, type UpgradeReason } from "@/components/billing/upgrade-prompt";
-import { getPublicBillingPlans } from "@/lib/billing-plans";
+import { UpgradeDialog, UpgradeNudge, getUpgradeState, memberLimitReason, upgradeReasonForError, useBillingPlanText, type UpgradeReason } from "@/components/billing/upgrade-prompt";
+import { getPublicBillingPlans, type PublicBillingPlan } from "@/lib/billing-plans";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
-import { useBillingSummary } from "@/hooks/use-billing-summary";
+import { useBillingSummary, type BillingSummary } from "@/hooks/use-billing-summary";
 import { useSourcePreflight } from "@/hooks/use-source-preflight";
+import { useTeamRole, type TeamRole } from "@/hooks/use-workspace";
+import { workspaceAllowance } from "@/lib/workspace-usage";
 import { billingPlanMessageKey } from "@/lib/billing-plans";
 import { hasPaidAccess } from "@/lib/subscription-status";
 import { trackEvent } from "@/lib/analytics";
+import { startUpgrade } from "@/lib/start-upgrade";
 import { track } from "@/lib/datafast";
 import { taskPathFromCreate } from "@/lib/task-create";
 import { sourceChoices, sourceClock, type SourceChoices } from "@/lib/source-parts";
@@ -53,7 +59,10 @@ import {
 } from "@/lib/workflows";
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
+import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
+import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
+import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
 
 interface CaptionTemplate {
   id: string;
@@ -63,6 +72,9 @@ interface CaptionTemplate {
   font_family?: string;
   font_size?: number;
   font_color?: string;
+  highlight_color?: string;
+  /** Animated (dynamic edits) templates, listed only with `?include=fx`. */
+  fx?: boolean;
 }
 
 
@@ -174,6 +186,10 @@ export default function HomeApp() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [campaignId, setCampaignId] = useState<string | null>(null);
   const [availableTemplates, setAvailableTemplates] = useState<CaptionTemplate[]>([]);
+  // Dynamic edits: offered only when the server says the flag is on for this user (`enabled === true`).
+  const editStylesInfo = useEditStylesInfo(Boolean(session?.user?.id));
+  const fxEnabled = editStylesInfo?.enabled === true;
+  const [editStyle, setEditStyle] = useState<EditStyle>(DEFAULT_EDIT_STYLE);
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("vertical");
   const [clipLength, setClipLength] = useState<ClipLength>("auto");
   const [clipLengthSaveError, setClipLengthSaveError] = useState(false);
@@ -205,6 +221,8 @@ export default function HomeApp() {
   const [workflowLengths, setWorkflowLengths] = useState<Partial<Record<LengthWorkflow, ClipLength>>>({});
   const [instructions, setInstructions] = useState("");
   const [instructionsOpen, setInstructionsOpen] = useState(false);
+  // Advanced cleanup settings stay folded away unless customized.
+  const [cleanupMoreOpen, setCleanupMoreOpen] = useState<boolean | null>(null);
   // Per workflow: settings mean different things in each, and switching back keeps them.
   const [advancedByWorkflow, setAdvancedByWorkflow] = useState<Partial<Record<Workflow, AdvancedValues>>>({});
   const [sourceSeconds, setSourceSeconds] = useState<number | null>(null);
@@ -262,6 +280,24 @@ export default function HomeApp() {
   const verifiedSource = sourceCheck?.status === "verified" ? sourceCheck.source : null;
   const verifiedChoices = file ? uploadChoices : sourceChoices(verifiedSource);
   const verifiedSeconds = verifiedSource?.source_duration_seconds ?? uploadChoices?.source_duration_seconds;
+  // A source over the plan's per-video limit: clip a part of it instead (see `tooLongPanel`).
+  // `uploadedUrl` keeps a file that was already uploaded, so picking a part doesn't upload it again.
+  const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string } | null>(null);
+  const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
+  const rangePanelRef = useRef<HTMLElement | null>(null);
+  const offerRange = useCallback((offer: NonNullable<typeof rangeOffer>) => {
+    setRangeOffer(offer);
+    setSourceRange(defaultSourceRange(offer));
+    requestAnimationFrame(() => rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }, []);
+  // A refusal that a part of the video can't fix (a livestream, an unknown length): said plainly.
+  const [lengthError, setLengthError] = useState<{ kind: "durationUnavailable" } | { kind: "tooLongNoRange"; minutes: number } | null>(null);
+  useEffect(() => {
+    // A different link or file starts over.
+    setRangeOffer(null);
+    setSourceRange(null);
+    setLengthError(null);
+  }, [url, file]);
   const uploadLimitBytes = billingSummary?.max_upload_bytes && billingSummary.max_upload_bytes > 0
     ? billingSummary.max_upload_bytes
     : maxVideoUploadBytes();
@@ -350,6 +386,7 @@ export default function HomeApp() {
     unlessChanged(setPauseThresholdMs, "1200", saved.pauseThresholdMs === undefined ? undefined : String(saved.pauseThresholdMs));
     unlessChanged(setRemoveFillerWords, true, saved.removeFillerWords);
     unlessChanged(setFilteredWords, "", saved.filteredWords);
+    unlessChanged<EditStyle>(setEditStyle, DEFAULT_EDIT_STYLE, saved.editStyle && { ...DEFAULT_EDIT_STYLE, ...saved.editStyle });
     if (saved.lengths) setWorkflowLengths((current) => ({ ...saved.lengths, ...current }));
     if (saved.advanced) setAdvancedByWorkflow((current) => ({ ...saved.advanced, ...current }));
     setSettingsLoaded(true);
@@ -369,6 +406,7 @@ export default function HomeApp() {
     setPauseThresholdMs("1200");
     setRemoveFillerWords(true);
     setFilteredWords("");
+    setEditStyle(DEFAULT_EDIT_STYLE);
     setWorkflowLengths({});
     setAdvancedByWorkflow({});
   }
@@ -422,10 +460,16 @@ export default function HomeApp() {
   useEffect(() => { void refreshFonts(); }, [refreshFonts]);
 
   useEffect(() => {
-    fetch("/api/caption-templates")
+    // Animated templates are asked for only once dynamic edits are on, so nobody else ever sees their ids.
+    let cancelled = false;
+    fetch(fxEnabled ? "/api/caption-templates?include=fx" : "/api/caption-templates")
       .then((response) => (response.ok ? response.json() : null))
-      .then((data) => { if (data) setAvailableTemplates(data.templates || []); })
+      .then((data) => { if (data && !cancelled) setAvailableTemplates(data.templates || []); })
       .catch((error) => console.error("Failed to load caption templates:", error));
+    return () => { cancelled = true; };
+  }, [fxEnabled]);
+
+  useEffect(() => {
     // B-roll is only offered when the server has a stock footage provider.
     fetch("/api/broll/status")
       .then((response) => (response.ok ? response.json() : null))
@@ -481,6 +525,35 @@ export default function HomeApp() {
     if (workflowBeforeTour.current) setWorkflow(workflowBeforeTour.current);
     workflowBeforeTour.current = null;
   }, []);
+  // A tour step about something inside the settings menu opens it on that section (idempotent: an open menu stays
+  // open). The menu is the composer's own popover, driven through its trigger and tabs.
+  const settingsOpenedByTour = useRef(false);
+  const openSettingsSection = useCallback((id: string) => {
+    const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
+    if (!trigger) return;
+    // The popover's tabs mount a frame or two after the trigger opens it: keep looking briefly.
+    const select = (attempts: number) => {
+      const tab = document.getElementById(`composer-settings-tab-${id}`);
+      if (!tab) {
+        if (attempts > 0) requestAnimationFrame(() => select(attempts - 1));
+        return;
+      }
+      if (tab.getAttribute("aria-selected") !== "true") tab.click();
+    };
+    if (trigger.getAttribute("aria-expanded") === "true") {
+      select(20);
+      return;
+    }
+    settingsOpenedByTour.current = true;
+    trigger.click();
+    requestAnimationFrame(() => select(20));
+  }, []);
+  const endTour = useCallback(() => {
+    endWorkflowPreview();
+    const trigger = document.querySelector<HTMLElement>('[data-tour="composer-settings"]');
+    if (settingsOpenedByTour.current && trigger?.getAttribute("aria-expanded") === "true") trigger.click();
+    settingsOpenedByTour.current = false;
+  }, [endWorkflowPreview]);
 
   const chooseWorkflow = (next: Workflow) => {
     setWorkflow(next);
@@ -658,12 +731,32 @@ export default function HomeApp() {
     hasPaidAccess(billingSummary.plan, billingSummary.subscription_status, billingSummary.subscription_provider);
 
   // Effective values for the live preview only — the submitted payload keeps nulls.
-  const selectedTemplate = availableTemplates.find((template) => template.id === captionTemplate);
+  // A stored animated template while dynamic edits are off shows (and sends) its legacy fallback; the choice is kept.
+  const shownTemplate = sendableCaptionTemplate(captionTemplate, fxEnabled);
+  const legacyTemplates = availableTemplates.filter((template) => !template.fx && !isFxTemplate(template.id));
+  const fxOffered = new Set(offeredFxTemplates(editStylesInfo));
+  const fxTemplateOptions: CaptionStyleOption[] = availableTemplates.flatMap((template) =>
+    isFxTemplate(template.id) && fxOffered.has(template.id) ? [{ id: template.id, name: template.name, description: template.description }] : []);
+  const fxTemplateSelected = fxEnabled && isFxTemplate(shownTemplate);
+  // One list: the classic styles from their own font and colours, then the animated ones drawn live.
+  const captionOptions: CaptionStyleOption[] = [
+    ...(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription"), animation: "" } as CaptionTemplate]).map((template) => ({
+      id: template.id, name: template.name, description: template.description,
+      classic: {
+        font: template.font_family ?? "THEBOLDFONT", size: template.font_size ?? 32,
+        color: template.font_color ?? "#FFFFFF", highlight: template.highlight_color ?? "#FFE000",
+      },
+    })),
+    ...(fxEnabled ? fxTemplateOptions : []),
+  ];
+  const selectedTemplate = availableTemplates.find((template) => template.id === shownTemplate);
   const previewFontFamily = fontFamily ?? selectedTemplate?.font_family ?? "TikTokSans-Regular";
   const previewFontSize = fontSize ?? selectedTemplate?.font_size ?? 24;
   const previewFontColor = fontColor ?? selectedTemplate?.font_color ?? "#FFFFFF";
   const generationRequiresUpgrade = Boolean(billingSummary?.monetization_enabled && !billingSummary.can_create_task);
   const upgradeState = billingSummary?.monetization_enabled ? getUpgradeState(billingSummary) : null;
+  const billingTeamId = billingSummary?.workspace_type === "team" ? billingSummary.team_id : null;
+  const teamRole = useTeamRole(billingTeamId);
   // Users can explore every option; the plan prompt only appears when they hit Generate.
   const controlsDisabled = isLoading;
   const hasSource = sourceType === "upload" ? Boolean(file) : Boolean(url.trim());
@@ -679,6 +772,32 @@ export default function HomeApp() {
   const instructionsTooLong = instructionsUsed > INSTRUCTIONS_MAX_CHARS;
   const workflowInfo = workflowsInfo?.workflows.find((entry) => entry.id === activeWorkflow);
   const minSourceSeconds = workflowInfo?.min_source_seconds ?? MIN_SOURCE_SECONDS[activeWorkflow];
+  const uploadMaxSeconds = billingSummary?.max_upload_duration_seconds ?? null;
+  useEffect(() => {
+    if (sourceType !== "upload" || sourceSeconds === null || !uploadMaxSeconds || sourceSeconds <= uploadMaxSeconds) return;
+    if (rangeOffer) return;
+    offerRange({ durationSeconds: sourceSeconds, maxSeconds: uploadMaxSeconds, minSeconds: DEFAULT_MIN_RANGE_SECONDS });
+  }, [sourceType, sourceSeconds, uploadMaxSeconds, rangeOffer, offerRange]);
+  const rangeProblem = rangeOffer && sourceRange ? sourceRangeProblem(sourceRange, rangeOffer) : null;
+  // A team workspace's limits come from the team, so it never gets a personal plan offer.
+  const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && upgradeState.nextPlan.youtubeMaxMinutes * 60 > rangeOffer.maxSeconds
+    ? upgradeState.nextPlan
+    : null;
+  const analyticsSourceKind = () => (file ? "upload" as const : validateVideoSourceUrl(url).source ?? "unknown");
+  useEffect(() => {
+    // A video whose length can't be read wasn't refused for being too long.
+    if (!rangeOffer && lengthError?.kind !== "tooLongNoRange") return;
+    trackEvent("video_too_long_shown", {
+      source_kind: analyticsSourceKind(),
+      plan: billingSummary?.plan ?? "unknown",
+      duration_minutes: rangeOffer ? Math.round(rangeOffer.durationSeconds / 60) : 0,
+      max_minutes: rangeOffer ? Math.round(rangeOffer.maxSeconds / 60) : lengthError?.kind === "tooLongNoRange" ? lengthError.minutes : 0,
+      range_offered: Boolean(rangeOffer),
+      upgrade_offered: Boolean(tooLongUpgradePlan),
+    });
+    // Once per refusal; the plan and source are read as they were then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rangeOffer, lengthError]);
   const sourceTooShort = activeWorkflow !== "highlights" && sourceType === "upload" && sourceSeconds !== null && sourceSeconds < minSourceSeconds;
   // An explicit part count needs room for every part at its shortest (backend: D ≥ N · min · 1.25).
   const partRange = workflowsInfo?.workflows.find((entry) => entry.id === "series")?.lengths?.[workflowLengths.series ?? "auto"];
@@ -734,15 +853,35 @@ export default function HomeApp() {
   };
   applyCampaignRef.current = applyCampaign;
 
-  const captionSummary = addSubtitles ? selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
+  const fxTemplateName = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.name`) ? t(`animatedCaptions.templates.${shownTemplate}.name`) : null;
+  const captionSummary = addSubtitles ? fxTemplateName || selectedTemplate?.name || t("defaultTemplate") : t("noCaptions");
+  const editsActive = fxEnabled && editStyle.intensity !== "off";
+  const captionDescription = fxTemplateSelected && t.has(`animatedCaptions.templates.${shownTemplate}.description`)
+    ? t(`animatedCaptions.templates.${shownTemplate}.description`)
+    : selectedTemplate?.description ?? "";
+  const cleanupTuned = (pauseThresholdMs !== "1200" ? 1 : 0) + (filteredWords.trim() ? 1 : 0);
+  // B-roll sits with the edits when they are offered, and keeps its own section otherwise.
+  const brollInEdits = fxEnabled && editStylesInfo !== null;
+  const brollRow = (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <label htmlFor="include-broll" className="text-sm font-medium">{t("broll")}</label>
+        <p className="text-xs text-muted-foreground">{t("brollHint")}</p>
+      </div>
+      <Switch id="include-broll" checked={includeBroll} onCheckedChange={setIncludeBroll} disabled={controlsDisabled} />
+    </div>
+  );
+  // Saved edits wait for the server's answer, like a saved workflow: sending them early would drop them.
+  const awaitingEditStyles = editStylesInfo === null && (editStyle.intensity !== "off" || isFxTemplate(captionTemplate));
   const settingsSummary = [
     lengthText(selectedLength),
     ...(activeWorkflow === "series" ? [t("parts.picker", { value: partLabel })] : []),
     addSubtitles ? `${t("captions")}: ${captionSummary}` : captionSummary,
     t(`framingOptions.${outputFormat}.label`),
+    ...(editsActive ? [t(`edits.intensity.${editStyle.intensity}.label`)] : []),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
-  const changedCount = advancedCount + (includeBroll ? 1 : 0);
+  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (editsActive ? 1 : 0);
   const settingsChanged = campaignId !== null || changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
@@ -763,6 +902,8 @@ export default function HomeApp() {
         const schema = workflowsInfo?.workflows.find((entry) => entry.id === id)?.settings;
         return [id, schema?.length ? changedSettings(schema, values) : values];
       })),
+      // Kept while the feature is off for this account, so it comes back when the flag does.
+      ...(Object.keys(editStylePreference(editStyle)).length ? { editStyle: editStylePreference(editStyle) } : {}),
       ...(Number.isInteger(Number(pauseThresholdMs)) && Number(pauseThresholdMs) >= 250 && Number(pauseThresholdMs) <= 3000 ? { pauseThresholdMs: Number(pauseThresholdMs) } : {}),
     },
     // Back to the template's own look is stored as the stock defaults, which read back as "not customized".
@@ -810,14 +951,18 @@ export default function HomeApp() {
   const partsProblem = activeWorkflow === "series" && typeof partCount === "number" && maxPartsThatFit !== null && partCount > maxPartsThatFit
     ? maxPartsThatFit < 2 ? t("workflowErrors.SOURCE_TOO_SHORT_FOR_SERIES") : t("workflowErrors.TOO_MANY_PARTS", { max_parts: maxPartsThatFit })
     : null;
-  const submitDisabled = !hasSource || isLoading || lengthLoading || awaitingWorkflows || topicProblem !== null
-    || instructionsTooLong || advancedProblem !== null;
+  const submitDisabled = !hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles
+    || topicProblem !== null || instructionsTooLong || advancedProblem !== null;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!hasSource || isLoading || rangePrompt || lengthLoading || !session?.user?.id || awaitingWorkflows) return;
+    if (!hasSource || isLoading || rangePrompt || lengthLoading || !session?.user?.id || awaitingWorkflows || awaitingEditStyles) return;
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
+    if (rangeOffer && rangeProblem) {
+      rangePanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
     let sourceUrl = url;
     let requestInstructions = instructions;
     if (sourceType !== "upload") {
@@ -848,7 +993,8 @@ export default function HomeApp() {
       blocked_by_upgrade: generationRequiresUpgrade,
     });
     if (generationRequiresUpgrade) {
-      openUpgrade({ kind: upgradeState?.isPaid ? "limit" : "start" });
+      // A limit a team admin set for this member is not something a plan fixes.
+      openUpgrade(memberLimitReason(billingSummary) ?? { kind: upgradeState?.isPaid ? "limit" : "start" });
       return;
     }
     if (sourceType !== "upload") {
@@ -861,6 +1007,8 @@ export default function HomeApp() {
     setStatusMessage("");
 
     const fontOptions = buildFontOptionsPayload(fontFamily, fontSize, fontColor);
+    // Sanitised at send time (§15): no edit_style and no animated template unless the flag said enabled === true.
+    const fxFields = fxCreateFields({ editStyle, captionTemplate }, editStylesInfo);
 
     try {
       let videoUrl = sourceUrl.trim();
@@ -870,7 +1018,9 @@ export default function HomeApp() {
       const normalizedFilteredWords = filteredWords.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
 
       if (sourceType === "upload" && file) {
-        if (uploadedSource.current?.file === file) {
+        if (rangeOffer?.uploadedUrl) {
+          videoUrl = rangeOffer.uploadedUrl;
+        } else if (uploadedSource.current?.file === file) {
           videoUrl = uploadedSource.current.url;
         } else {
           setStatusMessage(t("status.uploading"));
@@ -880,9 +1030,14 @@ export default function HomeApp() {
       }
 
       const request: Record<string, unknown> = {
-        source: { url: videoUrl, title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null },
+        source: {
+          url: videoUrl,
+          title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null,
+          // Only once a part was picked: a whole-video request stays exactly as before.
+          ...sourceRangeFields(rangeOffer ? sourceRange : null),
+        },
         font_options: fontOptions,
-        caption_template: captionTemplate,
+        caption_template: fxFields.caption_template,
         processing_mode: "fast",
         output_format: outputFormat,
         clip_length: selectedLength,
@@ -892,6 +1047,8 @@ export default function HomeApp() {
         pause_threshold_ms: normalizedPauseThreshold,
         remove_filler_words: removeFillerWords,
         filtered_words: normalizedFilteredWords,
+        // Only when intensity isn't off: an off request stays exactly today's.
+        ...(fxFields.edit_style ? { edit_style: fxFields.edit_style } : {}),
       };
       // Only sent when the user has campaigns; null is explicit "no campaign
       // for this one", absent lets the backend apply the default campaign.
@@ -923,10 +1080,29 @@ export default function HomeApp() {
       if (!startResponse.ok) {
         const info = await parseApiError(startResponse, t("errors.api", { status: startResponse.status }));
         if (sourceType === "upload" && info.code === "VIDEO_METADATA_UNAVAILABLE") uploadedSource.current = null;
+        if (info.code === "VIDEO_DURATION_UNAVAILABLE") {
+          setLengthError({ kind: "durationUnavailable" });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        const tooLong = tooLongRangeOffer(info);
+        if (!tooLong && info.code === "VIDEO_TOO_LONG" && (info.detail as Record<string, unknown> | undefined)?.range_allowed === false) {
+          setLengthError({ kind: "tooLongNoRange", minutes: Math.round(Number((info.detail as Record<string, unknown>).max_duration_seconds) / 60) || 0 });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
         const choices = info.code === "SOURCE_RANGE_REQUIRED" ? sourceChoices(info.detail) : null;
         if (choices) {
           if (sourceType === "upload") setUploadChoices(choices);
           setRangePrompt({ choices, payload: request });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        if (tooLong) {
+          offerRange({ ...tooLong, ...(sourceType === "upload" ? { uploadedUrl: videoUrl } : {}) });
           setIsLoading(false);
           setStatusMessage("");
           return;
@@ -943,6 +1119,13 @@ export default function HomeApp() {
 
       const startResult = await startResponse.json();
       const alreadyProcessing = Boolean(startResult.duplicate) || startResult.code === "DUPLICATE_SOURCE";
+      if (rangeOffer && sourceRange && !alreadyProcessing) trackEvent("source_range_chosen", {
+        source_kind: analyticsSourceKind(),
+        plan: billingSummary?.plan ?? "unknown",
+        range_minutes: Math.ceil((sourceRange.end - sourceRange.start) / 60),
+        start_minutes: Math.floor(sourceRange.start / 60),
+        duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+      });
       if (!alreadyProcessing) track("task_created", {
         // Analytics keeps ten fields, so workflow runs lead with theirs; plain highlights reports as before.
         ...(activeWorkflow !== "highlights" || sentInstructions ? {
@@ -951,7 +1134,7 @@ export default function HomeApp() {
           part_count: activeWorkflow === "series" ? partCount : null,
         } : {}),
         source_type: sourceType,
-        caption_template: captionTemplate,
+        caption_template: fxFields.caption_template,
         output_format: outputFormat,
         add_subtitles: addSubtitles,
         include_broll: brollAvailable && includeBroll,
@@ -1004,7 +1187,7 @@ export default function HomeApp() {
   ) : null;
 
   return (
-    <AppShell>
+    <AppShell tour={{ busy: hasSource || isLoading || upgradeReason !== null, onWorkflow: previewWorkflow, onEnd: endTour, onSettingsSection: openSettingsSection }}>
       <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-10 sm:px-8 md:pt-[12vh]">
         {billingSummary?.cancel_at && billingSummary.subscription_provider === "stripe" && (
           <SubscriptionCancelBanner
@@ -1013,7 +1196,7 @@ export default function HomeApp() {
             className="mb-8"
           />
         )}
-        {upgradeState?.needsPayment && <PaymentFailedBanner className="mb-8" />}
+        {upgradeState?.needsPayment && <PaymentFailedBanner className="mb-8" teamId={billingTeamId} />}
 
         <div className="mx-auto max-w-3xl animate-rise">
           <h1 className="text-center font-display text-3xl font-bold tracking-tight sm:text-[2.6rem] sm:leading-tight">
@@ -1023,7 +1206,9 @@ export default function HomeApp() {
             {t(`subtitleByWorkflow.${activeWorkflow}`)}
           </p>
 
-          {upgradeState && <PlanStatusNudge state={upgradeState} onUpgrade={openUpgrade} />}
+          {upgradeState && billingSummary && (billingTeamId
+            ? <TeamStatusNudge state={upgradeState} billing={billingSummary} teamRole={teamRole} />
+            : <PlanStatusNudge state={upgradeState} onUpgrade={openUpgrade} />)}
 
           <VideoDownloadStatus />
 
@@ -1044,6 +1229,7 @@ export default function HomeApp() {
           )}
 
           <form
+            data-tour="composer"
             noValidate
             onSubmit={handleSubmit}
             onDragOver={(event) => { event.preventDefault(); if (!controlsDisabled) setIsDragging(true); }}
@@ -1076,7 +1262,7 @@ export default function HomeApp() {
               </div>
             )}
 
-            <div className="flex items-start gap-3 p-3 pb-2 sm:p-4 sm:pb-2">
+            <div data-tour="composer-source" className="flex items-start gap-3 p-3 pb-2 sm:p-4 sm:pb-2">
               {file ? (
                 <div className="flex min-w-0 flex-1 items-center gap-3 rounded-xl bg-muted/60 p-2 pr-3">
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-foreground text-background"><FileVideo className="size-5" /></span>
@@ -1384,26 +1570,34 @@ export default function HomeApp() {
                       </div>
                       <div className={cn(!addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
                         <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("captionStyle")}</p>
-                        <div className="flex flex-col gap-1" role="radiogroup" aria-label={t("captionStyle")}>
-                          {(availableTemplates.length ? availableTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription"), animation: "" } as CaptionTemplate]).map((template) => (
-                            <button
-                              key={template.id}
-                              type="button"
-                              role="radio"
-                              disabled={controlsDisabled || Boolean(selectedCampaign)}
-                              aria-checked={captionTemplate === template.id}
-                              onClick={() => setCaptionTemplate(template.id)}
-                              className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent disabled:opacity-50", captionTemplate === template.id && "bg-accent")}
-                            >
-                              <span className="size-3 shrink-0 rounded-full border" style={{ backgroundColor: template.font_color || "#fff" }} />
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-sm font-medium">{template.name}</span>
-                                <span className="block truncate text-xs text-muted-foreground">{template.description}</span>
-                              </span>
-                              {captionTemplate === template.id && <Check className="size-4" />}
-                            </button>
-                          ))}
-                        </div>
+                        {fxEnabled ? (
+                          // Dynamic edits on: the classic styles plus the animated ones, drawn live.
+                          <div className="space-y-2">
+                            <CaptionStyleTiles options={captionOptions} value={shownTemplate} onChange={setCaptionTemplate} disabled={controlsDisabled || Boolean(selectedCampaign)} />
+                            {captionDescription && <p className="text-xs text-muted-foreground">{captionDescription}</p>}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-1" role="radiogroup" aria-label={t("captionStyle")} data-tour="caption-styles">
+                            {(legacyTemplates.length ? legacyTemplates : [{ id: "default", name: t("defaultTemplate"), description: t("defaultTemplateDescription"), animation: "" } as CaptionTemplate]).map((template) => (
+                              <button
+                                key={template.id}
+                                type="button"
+                                role="radio"
+                                disabled={controlsDisabled || Boolean(selectedCampaign)}
+                                aria-checked={shownTemplate === template.id}
+                                onClick={() => setCaptionTemplate(template.id)}
+                                className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent disabled:opacity-50", shownTemplate === template.id && "bg-accent")}
+                              >
+                                <span className="size-3 shrink-0 rounded-full border" style={{ backgroundColor: template.font_color || "#fff" }} />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-sm font-medium">{template.name}</span>
+                                  <span className="block truncate text-xs text-muted-foreground">{template.description}</span>
+                                </span>
+                                {shownTemplate === template.id && <Check className="size-4" />}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className={cn("space-y-3 border-t pt-4", !addSubtitles && "pointer-events-none opacity-50")} inert={!addSubtitles}>
@@ -1463,17 +1657,28 @@ export default function HomeApp() {
                     </div>
 
                     <div className="hidden border-l bg-muted/40 p-4 sm:block">
-                      <CaptionPreview
-                        thumbnail={youtubeThumbnailUrl}
-                        fontFamily={previewFontFamily}
-                        fontSize={previewFontSize}
-                        color={previewFontColor}
-                      />
+                      {fxTemplateSelected ? (
+                        <div className="overflow-hidden rounded-xl shadow-inner">
+                          <CaptionStyleCanvas template={shownTemplate} line={t("animatedCaptions.demoLine")} sticker={t("animatedCaptions.demoSticker")} />
+                        </div>
+                      ) : (
+                        <CaptionPreview
+                          thumbnail={youtubeThumbnailUrl}
+                          fontFamily={previewFontFamily}
+                          fontSize={previewFontSize}
+                          color={previewFontColor}
+                        />
+                      )}
                       <p className="mt-3 text-center text-[11px] text-muted-foreground">{t("livePreview")}</p>
                     </div>
                   </div>
                   ) },
-                  { id: "framing", label: t("framing"), icon: <Crop />, value: selectedCampaign ? `${t(`framingOptions.${outputFormat}.label`)} (${t("campaignRules.presetBadge")})` : t(`framingOptions.${outputFormat}.label`), content: (
+                  ...(fxEnabled && editStylesInfo ? [{ id: "edits", label: t("edits.section"), icon: <Zap />, value: t(`edits.intensity.${editStyle.intensity}.label`), count: (editsActive ? 1 : 0) + (brollAvailable && includeBroll ? 1 : 0), content: (
+                    <EditIntensity value={editStyle} onChange={setEditStyle} info={editStylesInfo} disabled={controlsDisabled}>
+                      {brollAvailable && brollRow}
+                    </EditIntensity>
+                  ) }] : []),
+                                    { id: "framing", label: t("framing"), icon: <Crop />, value: selectedCampaign ? `${t(`framingOptions.${outputFormat}.label`)} (${t("campaignRules.presetBadge")})` : t(`framingOptions.${outputFormat}.label`), content: (
                     <>
                   {campaignPresetNotice}
                   <p className="mb-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("framing")}</p>
@@ -1509,10 +1714,6 @@ export default function HomeApp() {
                     </div>
                     <Switch id="cut-pauses" checked={cutLongPauses} onCheckedChange={setCutLongPauses} />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Input type="number" min={250} max={3000} step={50} value={pauseThresholdMs} onChange={(e) => setPauseThresholdMs(e.target.value)} disabled={!cutLongPauses} aria-label={t("pauseThreshold")} className="h-8 w-24" />
-                    <span className="text-xs text-muted-foreground">{t("milliseconds")}</span>
-                  </div>
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <label htmlFor="filler-words" className="text-sm font-medium">{t("removeFillers")}</label>
@@ -1520,21 +1721,21 @@ export default function HomeApp() {
                     </div>
                     <Switch id="filler-words" checked={removeFillerWords} onCheckedChange={setRemoveFillerWords} />
                   </div>
-                  <div className="space-y-1.5">
-                    <label htmlFor="filtered-words" className="text-xs font-medium text-muted-foreground">{t("extraWords")}</label>
-                    <Input id="filtered-words" value={filteredWords} onChange={(e) => setFilteredWords(e.target.value)} placeholder={t("extraWordsPlaceholder")} className="h-8" />
-                  </div>
+                  <Disclosure label={t("cleanupMore")} count={cleanupTuned} open={cleanupMoreOpen ?? cleanupTuned > 0} onOpenChange={setCleanupMoreOpen} className="border-t pt-2">
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        <label htmlFor="pause-threshold" className="text-xs font-medium text-muted-foreground">{t("pauseThreshold")}</label>
+                        <Input id="pause-threshold" type="number" min={250} max={3000} step={50} value={pauseThresholdMs} onChange={(e) => setPauseThresholdMs(e.target.value)} disabled={!cutLongPauses} className="h-8 w-28" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label htmlFor="filtered-words" className="text-xs font-medium text-muted-foreground">{t("extraWords")}</label>
+                        <Input id="filtered-words" value={filteredWords} onChange={(e) => setFilteredWords(e.target.value)} placeholder={t("extraWordsPlaceholder")} className="h-8" />
+                      </div>
+                    </div>
+                  </Disclosure>
                     </div>
                   ) },
-                  ...(brollAvailable ? [{ id: "broll", label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: (
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <label htmlFor="include-broll" className="text-sm font-medium">{t("broll")}</label>
-                        <p className="text-xs text-muted-foreground">{t("brollHint")}</p>
-                      </div>
-                      <Switch id="include-broll" checked={includeBroll} onCheckedChange={setIncludeBroll} disabled={controlsDisabled} />
-                    </div>
-                  ) }] : []),
+                  ...(brollAvailable && !brollInEdits ? [{ id: "broll", label: t("broll"), icon: <Clapperboard />, value: includeBroll ? t("composerSettings.on") : t("composerSettings.off"), content: brollRow }] : []),
                   ...(workflowsEnabled && advancedSchema.length > 0 ? [{ id: "advanced", label: t("advanced.chip"), icon: <SlidersHorizontal />, count: advancedCount, content: (
                     <WorkflowAdvancedSettings
                       schema={advancedSchema}
@@ -1594,14 +1795,49 @@ export default function HomeApp() {
 
           {isLoading && statusMessage && <p role="status" className="mt-3 text-center text-sm text-muted-foreground sm:hidden">{statusMessage}</p>}
 
+          {rangeOffer && sourceRange && (
+            <TooLongPanel
+              ref={rangePanelRef}
+              offer={rangeOffer}
+              range={sourceRange}
+              onRangeChange={setSourceRange}
+              nextPlan={tooLongUpgradePlan}
+              onUpgrade={async (nextPlan) => {
+                trackEvent("video_too_long_upgrade_clicked", {
+                  plan: billingSummary?.plan ?? "unknown",
+                  target_plan: nextPlan.id,
+                  duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+                });
+                // Straight to checkout: the prompt already says what the plan adds.
+                await startUpgrade(nextPlan.id, "video_too_long");
+              }}
+              onSubmit={() => void handleSubmit()}
+              onCancel={() => { setUrl(""); attachFile(null); }}
+              busy={isLoading}
+              problem={rangeProblem}
+            />
+          )}
+
+          {lengthError && (
+            <Alert role="alert" data-testid="length-error" className="mt-4">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription className="text-sm">
+                <p className="font-medium text-foreground">
+                  {lengthError.kind === "tooLongNoRange"
+                    ? t("lengthErrors.tooLongNoRange.title", { minutes: lengthError.minutes })
+                    : t("lengthErrors.durationUnavailable.title")}
+                </p>
+                <p className="mt-1 text-muted-foreground">{t(`lengthErrors.${lengthError.kind}.body`)}</p>
+              </AlertDescription>
+            </Alert>
+          )}
+
           {error && (
             <Alert className="mt-4 border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/40">
               <AlertCircle className="h-4 w-4 text-red-500" />
               <AlertDescription className="text-sm text-red-700 dark:text-red-300">{error}</AlertDescription>
             </Alert>
           )}
-
-          <FeatureTourHost enabled={Boolean(session?.user?.id)} busy={hasSource || isLoading || upgradeReason !== null} onWorkflow={previewWorkflow} onEnd={endWorkflowPreview} />
 
           <p id="source-limits" className="sr-only">
             {t("uploadLimits", { size: formatUploadLimit(uploadLimitBytes) })}{limitNote ? ` ${limitNote}` : ""}
@@ -1641,6 +1877,73 @@ export default function HomeApp() {
       />
       {rangePrompt && <SourceRangeDialog {...rangePrompt} onClose={() => setRangePrompt(null)} />}
     </AppShell>
+  );
+}
+
+/** Shown when a source is over the plan's per-video limit: pick a part of it to clip, or compare plans. */
+function TooLongPanel({ ref, offer, range, onRangeChange, nextPlan, onUpgrade, onSubmit, onCancel, busy, problem }: {
+  ref: React.Ref<HTMLElement>;
+  offer: { durationSeconds: number; maxSeconds: number; minSeconds: number };
+  range: SourceRange;
+  onRangeChange: (range: SourceRange) => void;
+  nextPlan: PublicBillingPlan | null;
+  onUpgrade: (plan: PublicBillingPlan) => Promise<void>;
+  onSubmit: () => void;
+  onCancel: () => void;
+  busy: boolean;
+  problem: string | null;
+}) {
+  const t = useTranslations("home.tooLongPanel");
+  const plans = useBillingPlanText();
+  const headingId = useId();
+  const [upgrading, setUpgrading] = useState(false);
+  const [upgradeFailed, setUpgradeFailed] = useState(false);
+  const upgrade = async (plan: PublicBillingPlan) => {
+    setUpgrading(true);
+    setUpgradeFailed(false);
+    try {
+      await onUpgrade(plan);
+    } catch {
+      setUpgradeFailed(true);
+      setUpgrading(false);
+    }
+  };
+  const values = {
+    runtime: plans.formatRuntime(offer.durationSeconds),
+    minutes: Math.round(offer.maxSeconds / 60),
+    plan: nextPlan ? plans.planName(nextPlan.id) : "",
+    nextMinutes: nextPlan?.youtubeMaxMinutes ?? 0,
+  };
+  return (
+    <section ref={ref} aria-labelledby={headingId} data-testid="source-range-panel" className="mt-4 rounded-2xl border bg-background p-4 shadow-sm sm:p-5">
+      <h2 id={headingId} className="font-display text-base font-bold tracking-tight">{t("title", values)}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {nextPlan ? t("bodyUpgrade", values) : t("body", values)}
+      </p>
+      <SourceRangePicker
+        className="mt-4"
+        durationSeconds={offer.durationSeconds}
+        maxSeconds={offer.maxSeconds}
+        minSeconds={offer.minSeconds}
+        value={range}
+        onChange={onRangeChange}
+        disabled={busy}
+      />
+      <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy} className="sm:mr-auto">{t("cancel")}</Button>
+        {nextPlan && (
+          <Button type="button" variant="outline" onClick={() => void upgrade(nextPlan)} disabled={busy || upgrading} className="h-auto min-h-9 whitespace-normal py-2 text-center">
+            {upgrading ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            {t("upgradeTo", { plan: plans.planName(nextPlan.id), minutes: nextPlan.youtubeMaxMinutes })}
+          </Button>
+        )}
+        <Button type="button" onClick={onSubmit} disabled={busy || problem !== null} className="bg-brand text-brand-foreground hover:bg-brand/90">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+          {t("submit")}
+        </Button>
+      </div>
+      {upgradeFailed && <p role="alert" className="mt-2 text-right text-xs text-red-600 dark:text-red-400">{t("checkoutFailed")}</p>}
+    </section>
   );
 }
 
@@ -1733,12 +2036,9 @@ function PlanStatusNudge({
   if (!state.isPaid) {
     const entry = getPublicBillingPlans()[0];
     return (
-      <UpgradeNudge
-        className="mt-6"
-        title={t("nudge.startTitle")}
+      <StartPlanCard
         description={entry ? t("nudge.startDescription", { price: `$${entry.priceMonthly}`, length: formatMinutes(entry.minuteLimit) }) : undefined}
-        action={t("nudge.seePlans")}
-        onAction={() => onUpgrade({ kind: "start" })}
+        onStart={() => onUpgrade({ kind: "start" })}
       />
     );
   }
@@ -1768,4 +2068,142 @@ function PlanStatusNudge({
   }
 
   return null;
+}
+
+/**
+ * The same row in a team workspace, where the plan is the team's: the owner is sent to
+ * team settings, everyone else is told who can help. No solo plan is offered here.
+ */
+function TeamStatusNudge({
+  state,
+  billing,
+  teamRole,
+}: {
+  state: NonNullable<ReturnType<typeof getUpgradeState>>;
+  billing: BillingSummary;
+  teamRole: TeamRole | null;
+}) {
+  const t = useTranslations("home");
+  const tCommon = useTranslations("common");
+  const router = useRouter();
+  const { formatMinutes } = useBillingPlanText();
+  const refreshes = state.resetsOn ? t("nudge.refreshesOn", { date: state.resetsOn }) : t("nudge.refreshesNext");
+  // Only the owner starts the plan or adds seats. Until the role has loaded, keep the link.
+  const ownerAction = teamRole === null || teamRole === "owner" ? () => router.push("/settings/team") : undefined;
+
+  if (state.needsPayment) return null;
+
+  if (!state.isPaid) {
+    return (
+      <UpgradeNudge
+        className="mt-6"
+        title={t("nudge.teamStartTitle", { team: billing.team_name || tCommon("plans.team") })}
+        description={ownerAction ? t("nudge.teamStartOwner") : t("nudge.teamStartMember")}
+        action={ownerAction ? t("nudge.teamSettings") : undefined}
+        onAction={ownerAction}
+      />
+    );
+  }
+
+  const allowance = workspaceAllowance(billing);
+  if (allowance.paused) {
+    return <UpgradeNudge className="mt-6" title={t("nudge.memberPausedTitle")} description={t("nudge.memberPausedBody")} />;
+  }
+
+  if (state.atLimit) {
+    return (
+      <UpgradeNudge
+        className="mt-6"
+        title={state.limit ? t("nudge.limitTitle", { length: formatMinutes(state.limit) }) : t("nudge.limitTitleAll")}
+        description={ownerAction ? t("nudge.teamLimitOwner", { refreshes }) : t("nudge.teamLimitMember", { refreshes })}
+        action={ownerAction ? t("nudge.manageSeats") : undefined}
+        onAction={ownerAction}
+      />
+    );
+  }
+
+  if (billing.member_limit_reached && allowance.memberLimit !== null) {
+    return (
+      <UpgradeNudge
+        className="mt-6"
+        title={t("nudge.memberLimitTitle", { limit: allowance.memberLimit })}
+        description={t("nudge.memberLimitBody", { refreshes })}
+      />
+    );
+  }
+
+  if (allowance.low && allowance.left !== null && allowance.left > 0) {
+    return (
+      <UpgradeNudge
+        className="mt-6"
+        title={t("nudge.remaining", { count: allowance.left })}
+        description={allowance.binding === "member" && allowance.memberLimit !== null ? t("nudge.memberNearBody", { refreshes, limit: allowance.memberLimit }) : refreshes}
+      />
+    );
+  }
+
+  return null;
+}
+
+const START_PERKS = ["ai", "captions", "formats"] as const;
+const START_MEDIA = { poster: "/billing/start-plan.webp", webm: "/billing/start-plan.webm", mp4: "/billing/start-plan.mp4" };
+
+/** The rendered loop; reduced motion keeps the poster still. */
+function StartPlanVideo({ className }: { className?: string }) {
+  return (
+    <video
+      className={className}
+      poster={START_MEDIA.poster}
+      autoPlay
+      loop
+      muted
+      playsInline
+      preload="auto"
+      aria-hidden
+      ref={(node) => { if (node && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) node.pause(); }}
+    >
+      <source src={START_MEDIA.webm} type="video/webm" />
+      <source src={START_MEDIA.mp4} type="video/mp4" />
+    </video>
+  );
+}
+
+/** What a free account sees above the composer: what a plan gets them, and the way in. */
+function StartPlanCard({ description, onStart }: { description?: string; onStart: () => void }) {
+  const t = useTranslations("home");
+  return (
+    <div className="relative isolate mt-6">
+      {/* The render's colours glow out around the card's edge and drift. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -inset-0.5 -z-10 rounded-[1.1rem] bg-[linear-gradient(100deg,#ff5200,#ff0552,#7305ff,#0052ff,#00d98c,#7305ff,#ff5200)] bg-[length:300%_100%] opacity-60 blur-xl animate-[start-plan-glow_9s_ease-in-out_infinite_alternate] motion-reduce:animate-none dark:opacity-45"
+      />
+      <section data-testid="start-plan-card" className="relative overflow-hidden rounded-2xl bg-[#08060c] text-white ring-1 ring-white/10">
+        {/* The render fades into the card: no edge between picture and text. */}
+        <div className="relative h-44 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] sm:absolute sm:inset-y-0 sm:left-0 sm:h-auto sm:w-[19rem] sm:[mask-image:linear-gradient(to_right,black_50%,transparent)]">
+          <StartPlanVideo className="absolute inset-0 size-full object-cover" />
+        </div>
+        <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(115,5,255,0.22),transparent_55%)]" />
+        <div className="relative min-w-0 p-5 pt-1 sm:py-6 sm:pl-[16.5rem] sm:pr-6">
+          <h2 className="font-display text-xl font-bold tracking-tight">{t("nudge.startTitle")}</h2>
+          {description && <p className="mt-1 text-sm text-white/65">{description}</p>}
+          <ul className="mt-4 space-y-1.5">
+            {START_PERKS.map((perk) => (
+              <li key={perk} className="flex items-start gap-2 text-sm text-white/90">
+                <Check className="mt-0.5 size-3.5 shrink-0 text-brand" strokeWidth={2.5} />
+                {t(`nudge.startPerks.${perk}`)}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Button type="button" onClick={onStart} className="rounded-full bg-white px-5 text-black hover:bg-white/90">
+              {t("nudge.startAction")}
+              <ArrowRight className="size-4" />
+            </Button>
+            <span className="text-xs text-white/50">{t("nudge.startFootnote")}</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }

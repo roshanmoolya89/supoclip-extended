@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -149,8 +150,23 @@ class AudioDownloadForbidden(YouTubeDownloadError):
     """Direct audio was forbidden and the HLS audio retry did not produce a file."""
 
 
+_SECTION_IDLE_SECONDS = 60
+
+
+@dataclass
+class _SectionTransferClock:
+    # Socket options are copied for each audio/video format. Both clients and
+    # yt-dlp's progress hook must observe the same deadline.
+    deadline: float
+    hard_deadline: float
+
+    def on_new_bytes(self) -> None:
+        self.deadline = min(self.hard_deadline, time.monotonic() + _SECTION_IDLE_SECONDS)
+
+
 def _check_deadline(options: dict) -> float:
-    deadline = options.get("_youtube_deadline")
+    section_clock = options.get("_youtube_section_clock")
+    deadline = section_clock.deadline if section_clock else options.get("_youtube_deadline")
     remaining = deadline - time.monotonic() if deadline is not None else 20.0
     if remaining <= 0:
         raise DownloadDeadlineExceeded("Residential proxy download attempt timed out")
@@ -435,16 +451,21 @@ def _native_download_params(runtime) -> dict[str, Any]:
     return params
 
 
-def _progress_hook(budget: ByteBudget, seen: dict[str, int]) -> Callable[[dict], None]:
-    def hook(status: dict) -> None:
+def _progress_hook(budget: ByteBudget, seen: dict[str, int]) -> Callable[[dict], bool]:
+    def hook(status: dict) -> bool:
         if status.get("status") not in {"downloading", "finished"}:
-            return
+            return False
         filename = str(status.get("filename") or status.get("tmpfilename") or "")
-        downloaded = int(status.get("downloaded_bytes") or status.get("total_bytes") or 0)
+        downloaded = status.get("downloaded_bytes")
+        if downloaded is None and status["status"] == "finished":
+            downloaded = status.get("total_bytes")
+        downloaded = int(downloaded or 0)
         previous = seen.get(filename, 0)
         if downloaded > previous:
             seen[filename] = downloaded
             budget.add(downloaded - previous)
+            return True
+        return False
 
     return hook
 
@@ -469,14 +490,20 @@ def download_options(
     options["_youtube_deadline"] = time.monotonic() + max(
         30, getattr(get_config(), "youtube_proxy_timeout_seconds", 300)
     )
+    if direct:
+        # Direct attempts are not retried, so the attempt deadline is the overall one.
+        options["_youtube_overall_deadline"] = options["_youtube_deadline"]
     observed = seen if seen is not None else {}
     count_bytes = _progress_hook(budget, observed)
     options["_youtube_count_bytes"] = count_bytes
     options["_youtube_seen_bytes"] = observed
 
     def bounded_progress(status):
-        count_bytes(status)
+        received = count_bytes(status)
         _check_deadline(options)
+        section_clock = options.get("_youtube_section_clock")
+        if received and section_clock:
+            section_clock.on_new_bytes()
 
     options["progress_hooks"] = [bounded_progress]
     # Guard: section cuts must not be delegated to ffmpeg's protocol handler.
@@ -534,6 +561,7 @@ def _with_proxy_retry(operation: Callable, *, task_id: Optional[str], video_id: 
         options["_youtube_deadline"] = min(
             overall_deadline, retry_deadline if attempt else time.monotonic() + initial_seconds
         )
+        options["_youtube_overall_deadline"] = overall_deadline
         options["_youtube_metadata_ready"] = lambda country=country, session=session: (
             budget.remember_proxy_route(task_id, video_id, country, session)
         )
@@ -1392,33 +1420,91 @@ def download_audio_section(
     end: float,
     dest_stem: Path,
     *,
-    task_id: str,
-    budget: ByteBudget,
+    task_id: Optional[str] = None,
+    budget: Optional[ByteBudget] = None,
 ) -> tuple[Path, float, float]:
-    """Fetch audio fragments for one window without requesting picture data."""
+    """Audio of one time window only, for a picked part of a long video.
+
+    Returns the file and its original-timeline bounds (whole HLS fragments,
+    so it may start a few seconds before ``start``). Formats without timed
+    fragments raise ``PartialDownloadUnavailable``. Without a proxy the worker
+    fetches the fragments directly.
+    """
+    counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
+
     def attempt(options):
-        info = extract_video_info(url, options)
-        formats = info.get("formats") or []
-        fmt = pick_audio_format(formats, modest=False, source_language=_video_language(info))
-        if not fmt:
-            raise PartialDownloadUnavailable("No timed audio format is available")
-        duration = info.get("duration") or 0
-        fmt = expand_hls_format(fmt, options, budget, duration)
-        window = select_window(fmt, start, min(end, duration) if duration else end)
-        if not window:
-            raise PartialDownloadUnavailable("Selected audio has no timed fragments")
-        fragments, media_start, media_end = window
-        before = budget.snapshot()
-        path = native_download_format(options, url, video_id, fmt, dest_stem, fragments)
-        _account_file(path, budget, before)
-        return path, media_start, media_end
+        return _download_audio_section_attempt(
+            url, video_id, start, end, dest_stem, task_id=task_id, budget=counter, options=options,
+        )
 
     if not proxy_configured():
-        return attempt(download_options(task_id, video_id, budget, direct=True))
+        return attempt(download_options(task_id, video_id, counter, direct=True))
     return _with_proxy_retry(
-        attempt, task_id=task_id, video_id=video_id, budget=budget,
+        attempt,
+        task_id=task_id, video_id=video_id, budget=counter,
         cleanup=lambda: _discard_output(dest_stem),
     )
+
+
+def _download_audio_section_attempt(
+    url: str,
+    video_id: str,
+    start: float,
+    end: float,
+    dest_stem: Path,
+    *,
+    task_id: Optional[str],
+    budget: ByteBudget,
+    options: dict[str, Any],
+) -> tuple[Path, float, float]:
+    counter = budget
+    before = counter.snapshot()
+    try:
+        info = extract_video_info(url, options)
+        formats = info.get("formats") or []
+        source_language = _video_language(info)
+        fmt = pick_hls_audio_format(
+            formats,
+            source_language=source_language,
+            original_audio=_original_audio_resolution(formats, source_language),
+        )
+        if fmt is None:
+            raise PartialDownloadUnavailable("No HLS audio format is available for a section")
+        duration = info.get("duration") or 0
+        fmt = expand_hls_format(fmt, options, counter, duration)
+        window = select_window(fmt, start, min(end, float(duration)) if duration else end)
+        if not window:
+            raise PartialDownloadUnavailable(
+                "Audio format has no timed fragments; refusing an ffmpeg section download"
+            )
+        fragments, media_start, media_end = window
+        options["_youtube_section_clock"] = _SectionTransferClock(
+            deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+            hard_deadline=options["_youtube_overall_deadline"],
+        )
+        path = native_download_format(options, url, video_id, fmt, dest_stem, fragments)
+        path = contain_raw_aac(path)
+        nbytes = _account_file(path, counter, before)
+        log_youtube_attempt(
+            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            video_id=video_id,
+            kind="audio_section",
+            outcome="success",
+            nbytes=nbytes,
+            task_id=task_id,
+        )
+        return path, media_start, media_end
+    except Exception as exc:
+        log_youtube_attempt(
+            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            video_id=video_id,
+            kind="audio_section",
+            outcome="failure",
+            nbytes=max(0, counter.snapshot() - before),
+            task_id=task_id,
+            error=str(exc),
+        )
+        raise
 
 
 def download_section_file(
@@ -1503,6 +1589,12 @@ def _download_section_attempt(
             raise PartialDownloadUnavailable("Audio and video fragment windows do not overlap")
         work.mkdir(parents=True, exist_ok=True)
         before_media = counter.snapshot()
+        # First byte still has to arrive inside this attempt's deadline.
+        # After that, a moving transfer can use the remaining shared time.
+        options["_youtube_section_clock"] = _SectionTransferClock(
+            deadline=min(options["_youtube_deadline"], time.monotonic() + _SECTION_IDLE_SECONDS),
+            hard_deadline=options["_youtube_overall_deadline"],
+        )
         video_path = native_download_format(
             options, url, video_id, video_fmt, work / "video", video_fragments
         )

@@ -242,7 +242,7 @@ def test_instagram_unified_login_authorize_url_with_oauth_uri_template():
 
 def test_instagram_unified_login_token_exchange():
     session = FakeSession({
-        ("GET", "graph.facebook.com/v21.0/oauth/access_token"): [
+        ("GET", "graph.facebook.com/v26.0/oauth/access_token"): [
             FakeResponse(200, {"access_token": "short-tok", "token_type": "bearer"}),
             FakeResponse(200, {"access_token": "long-tok", "token_type": "bearer", "expires_in": 5184000}),
         ]
@@ -459,6 +459,17 @@ def test_tiktok_active_user_cap_says_to_retry_tomorrow(clip_file):
     assert not exc.value.retryable
 
 
+def test_tiktok_daily_post_limit_explains_account_limit_without_retrying(clip_file):
+    from src.social.base import PublishRequest
+
+    session = FakeSession(_tiktok_init_error("spam_risk_too_many_posts"))
+    with pytest.raises(SocialProviderError, match="daily posting limit") as exc:
+        TikTokProvider(_config(), session=session).publish(
+            "token", PublishRequest(file_path=clip_file, title="t", caption="c", hashtags=[], privacy_level="private")
+        )
+    assert not exc.value.retryable and not exc.value.reauth
+
+
 def test_unaudited_tiktok_never_starts_a_public_upload(clip_file):
     from src.social.base import PublishRequest
 
@@ -617,6 +628,8 @@ def test_instagram_publish_returns_pending_container_and_resolve_pending_publish
     assert result.external_post_id is None
 
     create_call = next(call for call in session.calls if call[1].endswith("/me/media"))
+    assert create_call[1] == "https://graph.instagram.com/v26.0/me/media"
+    # Tokens travel in the Authorization header, never in URLs or form bodies.
     for _method, _url, kwargs in session.calls:
         assert kwargs["headers"]["Authorization"] == "Bearer token"
         assert "access_token" not in (kwargs.get("params") or {})

@@ -12,6 +12,10 @@ scripts
 assets
 **/node_modules
 **/.next
+**/.next-*
+frontend/test-results
+frontend/playwright-report
+frontend/e2e/.seed.json
 **/coverage
 **/.venv
 **/__pycache__

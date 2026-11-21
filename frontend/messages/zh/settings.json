@@ -1,4 +1,9 @@
 {
+  "about": {
+    "title": "关于",
+    "credit": "基于 SupoClip。",
+    "repository": "原始代码仓库"
+  },
   "title": "设置",
   "intro": "新生成内容的默认值、通知和你的方案。",
   "languageDescription": "SupoClip 使用的语言。",
@@ -24,9 +29,11 @@
   },
   "notifications": {
     "title": "通知",
-    "description": "短片做好后，我们怎么通知你。",
+    "description": "我们如何向你发送短片通知。",
     "emails": "完成邮件",
-    "emailsHint": "生成一结束就给你发邮件。"
+    "emailsHint": "生成一结束就给你发邮件。",
+    "publishEmails": "发布邮件",
+    "publishEmailsHint": "短片发布到已关联账号后立即给你发邮件。"
   },
   "plan": {
     "title": "方案与账单",
@@ -47,7 +54,7 @@
     "upgrade": "升级",
     "upgradeMultiplier": "使用 {plan} 获得 {multiplier} 倍视频额度",
     "upgradeMore": "用 {plan} 做更多",
-    "upgradeDescription": "${price}/月 · 每月 {minutes} · {resolution} · YouTube 最长 {length}",
+    "upgradeDescription": "${price}/月 · 每月 {minutes} · {resolution} · 单个视频最长 {length}",
     "choose": "选择 {name}",
     "actionFailed": "账单操作失败",
     "usageMinutesOf": "{used} / {limit} 分钟",
@@ -65,7 +72,14 @@
     "monthlyEquivalentYearly": "${price}/月，按年计费",
     "transferCancel": "取消订阅",
     "transferCancelConfirm": "要取消订阅的后续续费吗？已付款的使用期限仍然有效。",
-    "transferCancelSuccess": "已取消后续续费。"
+    "transferCancelSuccess": "已取消后续续费。",
+    "teamWorkspaceTitle": "当前工作区：{team}",
+    "teamWorkspaceBody": "此工作区的账单、共享视频时长和席位请在团队设置中管理。",
+    "manageTeam": "管理团队与席位",
+    "teamPriceMonthly": "${price}/月 + ${extraPrice}/额外席位",
+    "teamPriceYearly": "${price}/年 + ${extraPrice}/额外席位",
+    "teamSummary": "含 {seats} 个席位和每月 {hours} 小时共享时长。每个额外席位增加 +{extraHours} 小时。",
+    "createTeamCta": "创建团队"
   },
   "links": {
     "agentsTitle": "智能体与 API",
@@ -73,7 +87,9 @@
     "socialTitle": "社交账号",
     "socialDescription": "连接 YouTube、TikTok 和 Instagram，发布短片并查看表现",
     "creatorTitle": "创作者计划",
-    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码"
+    "creatorDescription": "制作关于 SupoClip 的视频，免费获得 Pro，并给你的观众一个代码",
+    "teamTitle": "团队与工作区",
+    "teamDescription": "共享每月视频时长、管理席位并邀请剪辑师协作"
   },
   "save": {
     "saved": "偏好已保存！",
@@ -83,8 +99,14 @@
     "failed": "无法保存偏好"
   },
   "toasts": {
-    "upgraded": "方案已升级。去用多出来的额度吧！",
     "ready": "都准备好了。开始做短片吧！"
+  },
+  "thanks": {
+    "title": "谢谢！",
+    "body": "你现在使用的是 {plan}：每月 {minutes} 视频，剪辑为 {resolution}。",
+    "bodyShort": "你现在使用的是 {plan}。开始制作剪辑吧。",
+    "makeClip": "制作剪辑",
+    "done": "完成"
   },
   "apiKeys": {
     "title": "智能体与 API",
@@ -257,7 +279,9 @@
     "message": "你的上次付款失败了。请更新付款方式以保留你的方案。",
     "action": "更新付款方式",
     "failed": "无法打开账单门户",
-    "paused": "在这笔付款完成之前，剪辑会暂停。"
+    "paused": "在这笔付款完成之前，剪辑会暂停。",
+    "teamMessage": "你的团队上次付款失败了。请更新付款方式以保留团队套餐。",
+    "teamAskOwner": "请联系团队所有者更新付款方式。"
   },
   "cancel": {
     "scheduled": "你的订阅将于 <strong>{date}</strong> 取消。",
@@ -283,5 +307,57 @@
     "unsupported": "未完全支持（常见语言）：",
     "all": "全部支持的语言（{count}）",
     "fallback": "缺少的字符会用后备字体，看起来可能不一样。覆盖范围根据这个字体文件检查；少见字符请预览字幕。"
+  },
+  "emailChange": {
+    "title": "账户",
+    "description": "你用于登录的邮箱地址。",
+    "label": "邮箱地址",
+    "verified": "已验证",
+    "unverified": "未验证",
+    "action": "更改邮箱",
+    "dialogTitle": "更改邮箱",
+    "stepOf": "第 {step} 步，共 2 步",
+    "intro": "我们会先向 <strong>{email}</strong> 发送验证码，确认是你本人。",
+    "unverifiedNote": "该地址尚未验证。输入验证码后也会一并完成验证。",
+    "password": "当前密码",
+    "noPassword": "你的账户没有设置密码，因此需要通过验证码确认是你本人。",
+    "sendCurrent": "发送验证码",
+    "codeSent": "请输入我们发送到 <strong>{email}</strong> 的 6 位验证码。",
+    "codeLabel": "验证码",
+    "codeHint": "验证码 10 分钟内有效。如果没有收到，请检查垃圾邮件文件夹。",
+    "resend": "重新发送验证码",
+    "resendIn": "{seconds} 秒后可重新发送",
+    "useDifferent": "使用其他地址",
+    "verify": "验证",
+    "confirm": "更改邮箱",
+    "currentConfirmed": "当前地址已确认。",
+    "newLabel": "新邮箱地址",
+    "newHint": "我们会向该地址发送验证码。输入验证码后邮箱才会更改。",
+    "sendNew": "发送验证码",
+    "finishing": "两个地址都已确认，但我们无法更新你账单账户中的邮箱。你的邮箱尚未更改。",
+    "retry": "重试",
+    "doneTitle": "邮箱已更改",
+    "done": "你现在使用 <strong>{email}</strong> 登录。收据和通知也会发送到该地址。",
+    "doneDetails": "我们已让你在其他设备上退出登录，并向 {previous} 发送了通知。",
+    "close": "完成",
+    "errors": {
+      "generic": "出了点问题，请重试。",
+      "passwordRequired": "请输入当前密码。",
+      "invalidPassword": "密码不正确。",
+      "reauthRequired": "为了安全，请先退出并重新登录，然后再更改邮箱。",
+      "rateLimited": "尝试次数过多，请在 {minutes} 分钟后重试。",
+      "cooldown": "验证码刚刚已发送，{seconds} 秒后可再次获取。",
+      "noRequest": "此请求已过期或已被替换，请重新开始。",
+      "wrongCode": "验证码不正确。",
+      "wrongCodeLeft": "验证码不正确。{count, plural, =0 {请获取新的验证码。} other {还可尝试 # 次。}}",
+      "codeExpired": "验证码已过期，请获取新的验证码。",
+      "tooManyAttempts": "错误次数过多，请获取新的验证码。",
+      "invalidEmail": "请输入有效的邮箱地址。",
+      "sameEmail": "这已经是你的邮箱地址。",
+      "emailTaken": "该邮箱地址已被其他账户使用。",
+      "sendFailed": "无法发送邮件，请重试。",
+      "billingUpdateFailed": "无法更新你的账单邮箱，因此没有任何更改。请重试。",
+      "inProgress": "正在保存你的邮箱更改。请稍等片刻后再查看。"
+    }
   }
 }

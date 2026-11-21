@@ -198,13 +198,14 @@ async def test_long_vod_admission_dispatch_replay_retry_and_cancel(client, app, 
 
 
 @pytest.mark.asyncio
-async def test_hosted_batch_charges_each_part_once_and_reuses_refunded_rows(client, app, db_session, monkeypatch):
+async def test_hosted_batch_charges_each_part_once_and_reuses_refunded_rows(client, app, db_session, monkeypatch, feature_flag):
     user_id = str(uuid4())
     await create_user(db_session, user_id=user_id, plan="scale", subscription_status="active")
     app.state.config.monetization_enabled = True
     app.state.config.scale_youtube_max_video_duration = 10800
     app.state.config.max_source_part_duration_seconds = 5400
     headers = {**_headers_for(user_id), "Idempotency-Key": "paid-long-vod"}
+    await feature_flag("dynamic_edits", web_enabled=True)
 
     async def preflight(*_args):
         return {"duration": 5700, "title": "Paid demo recording"}
@@ -213,11 +214,18 @@ async def test_hosted_batch_charges_each_part_once_and_reuses_refunded_rows(clie
     body = {
         "source": {"url": "https://www.twitch.tv/videos/100654329"},
         "source_processing": {"mode": "split_full_source", "part_size_seconds": 5400},
+        "edit_style": {"intensity": "bold", "music": False},
     }
     created = await client.post("/tasks/", json=body, headers=headers)
     assert created.status_code == 200, created.text
     batch = created.json()
     failed = batch["parts"][1]["task_id"]
+
+    styles = (await db_session.execute(
+        text("SELECT edit_style FROM tasks WHERE batch_id = :batch"),
+        {"batch": batch["batch_id"]},
+    )).scalars().all()
+    assert styles == [body["edit_style"]] * 2
 
     async def ledger():
         return (await db_session.execute(text("""

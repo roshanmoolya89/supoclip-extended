@@ -764,13 +764,14 @@ test("browser export contains edited video and audio through multiple cuts", asy
       { encoding: "utf8" },
     ),
   );
-  expect(
-    probe.streams.find((s: { codec_type: string }) => s.codec_type === "video"),
-  ).toMatchObject({ width: 640, height: 360 });
+  const video = probe.streams.find((s: { codec_type: string }) => s.codec_type === "video");
+  expect(video).toMatchObject({ width: 640, height: 360 });
+  expect(Number(video.duration)).toBeCloseTo(3, 1);
   expect(
     probe.streams.some((s: { codec_type: string }) => s.codec_type === "audio"),
   ).toBe(true);
-  expect(Number(probe.format.duration)).toBeCloseTo(3, 1);
+  // The container includes padding from the browser's AAC encoder.
+  expect(Number(probe.format.duration)).toBeLessThanOrEqual(3.1);
 });
 
 

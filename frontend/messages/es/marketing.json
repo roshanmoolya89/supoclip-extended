@@ -17,16 +17,29 @@
       "featureCrop": "Recorte vertical 9:16 centrado en el rostro",
       "featureCaptions": "Subtítulos animados sincronizados por palabra",
       "featureExports": "Exportaciones para YouTube Shorts, TikTok e Instagram Reels",
-      "featureSelfHost": "Autoalojamiento de código abierto",
-      "offerCategory": "Edición de código abierto autoalojada",
+      "featureSelfHost": "Autoalojamiento gratis para fines no comerciales y creadores individuales",
+      "offerCategory": "Código fuente para autoalojamiento no comercial y de creadores individuales",
       "ios": "La app de SupoClip para iOS: convierte videos largos en shorts verticales con subtítulos desde tu iPhone.",
       "website": "Recorte de video con IA de código abierto para contenido de formato corto."
     }
   },
+  "community": {
+    "eyebrow": "SupoClip en Discord",
+    "title": "Creemos mejores clips en comunidad.",
+    "body": "Pide una segunda opinión sobre un corte, intercambia consejos de edición y cuéntanos cómo mejorar SupoClip.",
+    "join": "Únete en Discord",
+    "activities": {
+      "showcase": "Comparte un clip y recibe comentarios",
+      "tips": "Intercambia consejos de edición",
+      "ideas": "Vota por nuevas funciones"
+    }
+  },
   "footer": {
     "tagline": "Recortador de video con IA de código abierto. Usa la app alojada o ejecútala en tu propia infraestructura.",
+    "licenseNotice": "Los creadores individuales pueden autoalojar y monetizar gratis. Las empresas, las agencias y el alojamiento de pago requieren <license>autorización por escrito</license>.",
     "github": "GitHub",
     "ios": "App para iOS",
+    "discord": "Comunidad de Discord",
     "columns": {
       "guides": "Guías",
       "compare": "Comparar",
@@ -144,6 +157,12 @@
       "label": "Twitch VOD to Shorts",
       "description": "Review spoken highlights, preserve gameplay context, and export vertical clips."
     },
+    "blog_how_to_clip_gta_6": {
+      "eyebrow": "Clips de GTA 6",
+      "title": "Cómo hacer clips de GTA 6",
+      "label": "Clips de GTA 6",
+      "description": "Lo que pagan las campañas de clipping, las reglas de Rockstar y el flujo del VOD al clip vertical."
+    },
     "blog_repurpose_webinar_clips": {
       "eyebrow": "Webinar repurposing",
       "title": "Repurpose a webinar into social media clips",
@@ -170,6 +189,9 @@
     },
     "faq": {
       "label": "Preguntas frecuentes"
+    },
+    "examples": {
+      "label": "Clips de ejemplo"
     }
   },
   "nav": {
@@ -186,7 +208,8 @@
     "openHosted": "Abrir la app alojada",
     "toggleMenu": "Abrir o cerrar el menú",
     "publishing": "Publicación",
-    "faq": "Preguntas frecuentes"
+    "faq": "Preguntas frecuentes",
+    "examples": "Ejemplos"
   },
   "hero": {
     "badge": "Código abierto y autoalojable. También en iPhone.",
@@ -297,6 +320,61 @@
         "description": "Exporta con un clic para Shorts, TikTok y Reels, con B-roll de stock cuando un clip lo necesite."
       }
     }
+  },
+  "dynamicEdits": {
+    "eyebrow": "Ediciones dinámicas",
+    "title": "Clips que parecen editados por un profesional",
+    "body": "Elige una intensidad de edición. La IA encuentra los momentos que importan y los remata con subtítulos, acercamientos, sonido y música. El mismo clip, cuatro estilos: cambia mientras se reproduce.",
+    "switcherLabel": "Intensidad de edición",
+    "intensity": {
+      "off": {
+        "label": "Desactivada",
+        "description": "Cortes limpios y tus subtítulos de siempre, sin nada añadido."
+      },
+      "subtle": {
+        "label": "Sutil",
+        "description": "Un aire de clip de pódcast: un reencuadre de vez en cuando sobre una música suave."
+      },
+      "bold": {
+        "label": "Marcada",
+        "description": "Acercamientos al estilo Hormozi que se mantienen, subtítulos palabra por palabra con la palabra clave resaltada y algún golpe en un corte."
+      },
+      "max": {
+        "label": "Máxima",
+        "description": "Subtítulos contundentes al estilo MrBeast, más reencuadres y zooms, destellos en los cortes, efectos de sonido y música de fondo."
+      }
+    },
+    "player": {
+      "label": "Clip en {intensity}",
+      "play": "Reproducir",
+      "pause": "Pausar",
+      "mute": "Silenciar",
+      "unmute": "Activar sonido",
+      "tapForSound": "Toca para oír"
+    },
+    "broll": {
+      "title": "En Máxima, con b-roll",
+      "caption": "Los planos de recurso del propio episodio llenan el formato vertical en lugar de encogerse en una franja, con los subtítulos, los golpes y la música por encima."
+    },
+    "points": {
+      "captions": {
+        "title": "Subtítulos que caen palabra por palabra",
+        "description": "Los estilos animados enmarcan la palabra clave, sueltan un emoji o colocan una palabra detrás de la cabeza de quien habla. Las palabrotas se pitan y se muestran como f***."
+      },
+      "motion": {
+        "title": "Acercamientos y reencuadres al ritmo",
+        "description": "La IA elige las frases que importan y la imagen se acerca, corta más cerca o destella justo en ellas."
+      },
+      "sound": {
+        "title": "Sonido y música bajo la voz",
+        "description": "Golpes en los cortes y música de fondo según el tono del clip, de relajada a agresiva, mezclada bajo cada palabra."
+      },
+      "studio": {
+        "title": "Todo sigue siendo editable",
+        "description": "Cambia la intensidad de los clips que ya tienes o ajusta un solo efecto en el estudio de clips."
+      }
+    },
+    "source": "SupoClip creó ambos clips a partir de <link>{title}</link>."
   },
   "editor": {
     "eyebrow": "Editor",
@@ -421,7 +499,28 @@
     },
     "publishPlatforms": "Publica clips en YouTube Shorts y TikTok",
     "schedulingPlatforms": "Programa clips en YouTube Shorts y TikTok",
-    "schedulingSoon": "Programación en Instagram"
+    "schedulingSoon": "Programación en Instagram",
+    "team": {
+      "badge": "Equipos y Agencias",
+      "description": "Para equipos de edición, agencias y creadores con editores.",
+      "seatAddon": "Incluye {seats} puestos · +${price}/puesto extra (+{hours} h)",
+      "seatsLabel": "{count} puestos",
+      "decreaseSeats": "Reducir puestos",
+      "increaseSeats": "Aumentar puestos",
+      "cta": "Crear un equipo",
+      "features": {
+        "pooledHours": "{hours} horas compartidas de video/mes",
+        "seats": "{seats} puestos con biblioteca compartida",
+        "quality": "Clips Full HD {resolution} · vídeos de hasta {hours} h",
+        "sharedWorkspace": "Programación social y {aiEdits} ediciones IA/mes",
+        "roles": "Roles de Propietario, Admin y Miembro + mayor concurrencia",
+        "aiEdits": "{aiEdits} ediciones IA compartidas/mes"
+      }
+    },
+    "limits": {
+      "monthly": "Video al mes",
+      "perVideo": "Duración máx. por video"
+    }
   },
   "faq": {
     "eyebrow": "Preguntas frecuentes",
@@ -438,7 +537,7 @@
       },
       "minutes": {
         "question": "¿Cómo se cuentan los minutos?",
-        "answer": "Los planes se miden en minutos de video original, no en clips. Pro incluye {proHours} horas al mes y Creator {creatorHours} horas. Un video de 30 minutos usa 30 minutos, salgan los clips que salgan. El saldo se renueva cada mes, también en los planes anuales."
+        "answer": "Los planes se miden en minutos de video original, no en clips. Pro incluye {proHours} horas al mes y Creator {creatorHours} horas. Un video de 30 minutos usa 30 minutos, salgan los clips que salgan. El saldo se renueva cada mes, también en los planes anuales. Cada video puede durar hasta {proMinutes} minutos en Pro y {creatorMinutes} minutos en Creator."
       },
       "publishing": {
         "question": "¿SupoClip puede publicar en TikTok e Instagram?",
@@ -454,7 +553,7 @@
       },
       "selfHost": {
         "question": "¿De verdad es gratis autoalojarlo?",
-        "answer": "Sí. SupoClip es de código abierto bajo AGPL-3.0 y funciona con Docker Compose en tu propia máquina. Solo pagas los proveedores de transcripción e IA que elijas, si usas alguno."
+        "answer": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Shiori LLC."
       },
       "cancel": {
         "question": "¿Puedo cancelar cuando quiera?",
@@ -463,13 +562,13 @@
     }
   },
   "openSource": {
-    "badge": "Licencia AGPL-3.0",
+    "badge": "Licencia de código fuente no comercial de SupoClip",
     "title": "Hecho en público",
-    "body": "Totalmente de código abierto. Autoalója en tu infraestructura, aporta funciones o haz un fork y adáptalo.",
+    "body": "Código fuente para autoalojamiento no comercial y de creadores individuales",
     "commandLabel": "autoalojar",
     "comment": "# agrega un proveedor de transcripción y de LLM en .env",
     "facts": {
-      "license": "AGPL-3.0, con cada línea en GitHub",
+      "license": "SupoClip permite el autoalojamiento y las bifurcaciones para fines no comerciales, y los creadores individuales pueden autoalojarlo para hacer clips para sus propios canales monetizados. Las empresas, las agencias, el trabajo para clientes y el alojamiento de pago requieren la autorización previa por escrito de Shiori LLC.",
       "docker": "Un solo comando de Docker Compose para ejecutarlo tú mismo",
       "models": "Usa tus propios modelos: Gemini, OpenAI, Anthropic u Ollama"
     },

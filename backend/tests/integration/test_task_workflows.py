@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from src.api.routes import tasks
 from src.models import GeneratedClip, Task
 from src.repositories.clip_repository import ClipRepository
 from src.repositories.task_repository import TaskRepository
@@ -38,7 +39,13 @@ def youtube_duration(monkeypatch):
     async def info(_url, **_kwargs):
         return {"duration": state["seconds"], "title": "Workflow source"}
 
-    monkeypatch.setattr("src.api.routes.tasks.async_get_youtube_video_info", info)
+    async def probe_without_cache(_user_id, url, _source_type, source_limit):
+        metadata = await tasks._preflight_youtube_source(url, source_limit)
+        return float(metadata["duration"]), metadata
+
+    # These cases change the mocked duration for the same URL between requests.
+    monkeypatch.setattr(tasks, "async_get_youtube_video_info", info)
+    monkeypatch.setattr(tasks, "_probe_link_source", probe_without_cache)
     return state
 
 

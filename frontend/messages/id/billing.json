@@ -11,7 +11,7 @@
   },
   "highlights": {
     "videos": "{count} video di-clip setiap bulan",
-    "youtube": "Video YouTube sampai {length}",
+    "youtube": "Video sampai {length} per video",
     "fonts": "Font kustom, B-roll, dan template caption",
     "priority": "Pemrosesan prioritas",
     "minutes": "{length} video setiap bulan",
@@ -62,8 +62,8 @@
       "eyebrow": "Yang panjang",
       "title": "{plan} bisa menerima video {runtime} ini",
       "fallbackPlan": "Paket yang lebih besar",
-      "body": "{plan} mencakup video YouTube sampai {length}. {next} menangani sampai {nextLength}, jadi yang ini langsung lolos. Percobaan ini tidak memakai menit.",
-      "bodyNoNext": "{plan} mencakup video YouTube sampai {length}. Percobaan ini tidak memakai menit."
+      "body": "{plan} menerima video sampai {length}. {next} menangani sampai {nextLength}, jadi yang ini langsung lolos. Percobaan ini tidak memakai menit.",
+      "bodyNoNext": "{plan} menerima video sampai {length}. Percobaan ini tidak memakai menit."
     },
     "fonts": {
       "eyebrow": "Jadikan milikmu",
@@ -75,6 +75,19 @@
       "title": "Lakukan lebih banyak dengan {plan}",
       "titleFallback": "Paket untuk setiap kreator",
       "body": "Lebih banyak video tiap bulan, clip Full HD, sumber yang lebih panjang, dan pemrosesan prioritas."
+    },
+    "member": {
+      "eyebrow": "Batasmu di {team}",
+      "pausedTitle": "Kursimu dijeda untuk video baru",
+      "pausedBody": "Admin tim menjeda pembuatan video untuk kursimu. Minta mereka mengaktifkannya lagi. Percobaan ini tidak memakai menit.",
+      "title": "Kamu sudah memakai {limit} menit jatahmu bulan ini",
+      "titleShort": "Video ini butuh {required} menit, dan batasmu tersisa {remaining}",
+      "bodyRefresh": "Admin tim menetapkan batasmu {limit} menit sebulan. Batas ini diperbarui pada {date}, atau minta admin menaikkannya. Percobaan ini tidak memakai menit.",
+      "bodyPeriod": "Admin tim menetapkan batasmu {limit} menit sebulan. Batas ini diperbarui bulan depan, atau minta admin menaikkannya. Percobaan ini tidak memakai menit."
+    },
+    "teamStart": {
+      "title": "{team} butuh paket Tim untuk membuat klip",
+      "body": "Klip yang dibuat di sini memakai jam bersama tim, jadi tim perlu paket Tim yang aktif lebih dulu."
     }
   },
   "illustration": {
@@ -108,5 +121,8 @@
     "yearly": "Tahunan",
     "monthsFree": "{count, plural, one {# bulan gratis} other {# bulan gratis}}"
   },
-  "comingSoon": "Segera hadir"
+  "comingSoon": "Segera hadir",
+  "teamWorkspaceBody": "{team} menggunakan langganan Tim bersama. Pemilik dapat mengaktifkan paket atau menambah kursi untuk memperluas jam bulanan.",
+  "manageTeamSeats": "Kelola tim & kursi",
+  "teamAskOwner": "{team} menggunakan langganan Tim bersama. Minta pemilik tim untuk mengaktifkan paket atau menambah kursi."
 }

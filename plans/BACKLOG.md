@@ -14,6 +14,7 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 - **Long-recording verification** — [long video plan](active/long-video-range-and-splitting.md). Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration.
 
 ### In Review
+- **Upstream merge** — [active plan](active/merge-upstream-2026-11-21.md). Obtain approval for the staged merge commit, then rebuild the local Compose project and verify YouTube OAuth.
 - **Long video range selection and automatic splitting** — [active plan](active/long-video-range-and-splitting.md). Complete the full-length render and shared object-storage verification before archiving.
 
 ---

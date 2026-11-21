@@ -8,7 +8,7 @@
     "checkFailed": "Durasi video ini tidak dapat diperiksa.",
     "retryCheck": "Periksa lagi",
     "chooseProcessing": "Pilih cara memproses",
-    "splitEstimate": "Sekitar {count} bagian dengan durasi {minutes} menit per bagian",
+    "splitEstimate": "{count, plural, other {Sekitar # bagian dengan durasi {minutes} menit per bagian}}",
     "rangeUnavailable": "Server ini bisa memproses video panjang dari penyedia ini jika Anda mengunggah berkasnya.",
     "chooseTitle": "Pilih yang akan diproses",
     "chooseDescription": "Durasi video ini {duration}. Setiap bagian dapat berdurasi hingga {limit}.",
@@ -142,16 +142,16 @@
   },
   "cleanupTitle": "Pembersihan clip",
   "cleanupBody": "Rapatkan jeda kosong dan potong suara pengisi saat render.",
+  "cleanupMore": "Opsi lainnya",
   "shortenPauses": "Perpendek jeda panjang",
   "shortenPausesHint": "Potong keheningan yang lebih lama dari ini jadi napas pendek",
   "pauseThreshold": "Ambang jeda (md)",
-  "milliseconds": "milidetik",
   "removeFillers": "Hapus kata pengisi",
   "removeFillersHint": "“um”, “uh”, “erm”, dan suara serupa",
   "extraWords": "Kata atau frasa tambahan untuk dipotong",
   "extraWordsPlaceholder": "intinya, jujur saja, sebenarnya",
   "generate": "Buat clip",
-  "limitNote": "{plan}: video YouTube, Twitch, dan Kick sampai {minutes} menit. Setiap video memakai durasinya dalam menit, dicek sebelum kami mulai.",
+  "limitNote": "{plan}: video sampai {minutes} menit per video, lewat tautan atau unggahan. Setiap video memakai durasinya dalam menit, dicek sebelum kami mulai.",
   "uploadLimits": "Unggahan sampai {size}. Video di atas 1080p atau 60 fps diturunkan otomatis, bentuknya tetap.",
   "completionEmails": "Email selesai mengikuti preferensimu di <settings>Pengaturan</settings>.",
   "recent": "Terbaru",
@@ -169,9 +169,15 @@
   "nudge": {
     "refreshesOn": "Diperbarui pada {date}.",
     "refreshesNext": "Diperbarui bulan depan.",
-    "startTitle": "Pilih paket untuk mulai buat clip",
-    "startDescription": "Mulai {price}/bln untuk {length} video sebulan. Silakan atur semuanya dulu.",
-    "seePlans": "Lihat paket",
+    "startTitle": "Satu video panjang. Seminggu konten shorts.",
+    "startDescription": "Paket mulai {price}/bln untuk {length} video sebulan. Atur semuanya dulu, lalu pilih paket saat kamu siap.",
+    "startPerks": {
+      "ai": "Momen terbaik, dipilih dan diberi skor oleh AI",
+      "captions": "Subtitle sinkron per kata, dalam format 9:16",
+      "formats": "Siap untuk TikTok, Reels, dan Shorts"
+    },
+    "startAction": "Mulai memotong",
+    "startFootnote": "Batalkan kapan saja",
     "limitTitle": "Kamu sudah memakai semua {length} video bulan ini",
     "limitWithPlan": "{refreshes} Atau lanjut dengan {plan}: {limit} video sebulan.",
     "limitAppStore": "{refreshes} Kamu bisa ganti paket di aplikasi iOS SupoClip.",
@@ -179,7 +185,19 @@
     "remaining": "{count, plural, one {# menit video tersisa bulan ini} other {# menit video tersisa bulan ini}}",
     "nearWithPlan": "{refreshes} Butuh ruang lebih? {plan} memberi {limit} video sebulan.",
     "upgrade": "Upgrade",
-    "limitTitleAll": "Kamu sudah memakai menit video bulan ini"
+    "limitTitleAll": "Kamu sudah memakai menit video bulan ini",
+    "teamStartTitle": "{team} belum punya paket Tim yang aktif",
+    "teamStartOwner": "Aktifkan di pengaturan tim agar semua anggota bisa membuat klip.",
+    "teamStartMember": "Minta pemilik tim untuk mengaktifkan paket Tim.",
+    "teamSettings": "Pengaturan tim",
+    "memberPausedTitle": "Kursimu dijeda untuk video baru",
+    "memberPausedBody": "Admin tim menjeda pembuatan video untukmu. Minta mereka mengaktifkannya lagi.",
+    "teamLimitOwner": "{refreshes} Atau tambah kursi untuk jam bersama yang lebih banyak.",
+    "teamLimitMember": "{refreshes} Atau minta pemilik tim menambah kursi.",
+    "manageSeats": "Tambah kursi",
+    "memberLimitTitle": "Kamu sudah memakai {limit} menit jatahmu bulan ini",
+    "memberLimitBody": "{refreshes} Admin tim bisa menaikkan batasmu.",
+    "memberNearBody": "{refreshes} Admin tim menetapkan batasmu {limit} menit sebulan."
   },
   "clipLength": {
     "picker": "Durasi klip",
@@ -394,6 +412,178 @@
       "strict": "Hanya topik yang persis",
       "relaxed": "Diizinkan",
       "question": "Sebuah pertanyaan"
+    }
+  },
+  "edits": {
+    "section": "Editan",
+    "title": "Intensitas editan",
+    "body": "AI menandai momen yang penting. Kamu yang pilih seberapa keras tiap momen menghantam.",
+    "intensity": {
+      "off": {
+        "label": "Mati",
+        "hint": "Potongan bersih, tanpa tambahan"
+      },
+      "subtle": {
+        "label": "Halus",
+        "hint": "Sesekali bingkai ulang, musik pelan"
+      },
+      "bold": {
+        "label": "Tegas",
+        "hint": "Punch-in di momen penting, hentakan di potongan"
+      },
+      "max": {
+        "label": "Maksimal",
+        "hint": "Bingkai ulang cepat, hentakan dan musik lebih keras"
+      }
+    },
+    "offHint": "Aktifkan edit untuk menambahkan bingkai ulang, efek suara, dan musik di momen yang penting.",
+    "groups": {
+      "sound": "Suara",
+      "motion": "Gerakan",
+      "retention": "Bikin terus menonton"
+    },
+    "options": {
+      "sfx": {
+        "label": "Efek suara",
+        "hint": "Hentakan dan pop singkat di potongan dan grafis"
+      },
+      "music": {
+        "label": "Musik",
+        "hint": "Musik latar yang mengecil saat suara bicara"
+      },
+      "musicMood": "Suasana musik",
+      "zooms": {
+        "label": "Zoom",
+        "hint": "Bingkai ulang dan zoom singkat di momen penting"
+      },
+      "shake": {
+        "label": "Guncangan kamera",
+        "hint": "Sentakan di momen paling keras"
+      },
+      "transitions": {
+        "label": "Transisi",
+        "hint": "Kilatan sesekali di tempat klip dipotong"
+      },
+      "speed": {
+        "label": "Ramp kecepatan dan freeze",
+        "hint": "Percepat bagian awal, bekukan sebelum klimaks"
+      },
+      "censor": {
+        "label": "Kata kasar",
+        "hint": "Cara kata kasar ditutupi"
+      },
+      "wait_for_it": {
+        "label": "Stiker “Tunggu dulu”",
+        "hint": "Memancing klimaks yang akan datang"
+      },
+      "progress_bar": {
+        "label": "Bilah progres",
+        "hint": "Bilah tipis di tepi bawah"
+      },
+      "loop_ending": {
+        "label": "Akhir berulang",
+        "hint": "Memudarkan akhir ke awal agar terulang mulus"
+      },
+      "reactions": {
+        "label": "Reaksi GIF",
+        "hint": "GIF reaksi di momen paling lucu"
+      }
+    },
+    "moods": {
+      "auto": "Sesuai video",
+      "hype": "Semangat",
+      "chill": "Santai",
+      "dramatic": "Dramatis",
+      "funny": "Lucu",
+      "inspiring": "Inspiratif",
+      "dark": "Gelap",
+      "aggressive": "Agresif"
+    },
+    "censor": {
+      "off": "Biarkan apa adanya",
+      "bleep": "Bip",
+      "bleep_bar": "Bip dan tutup mulut",
+      "bleep_pixelate": "Bip dan piksel mulut"
+    },
+    "fineTune": "Atur detail"
+  },
+  "animatedCaptions": {
+    "title": "Animasi",
+    "demoLine": "Seluruh omzet kami naik 300% hanya dalam setahun",
+    "demoSticker": "Masa sih!",
+    "needsFace": "Paling bagus dengan wajah di kamera",
+    "templates": {
+      "marker_circle": {
+        "name": "Lingkaran Spidol",
+        "description": "Lingkaran, garis bawah, dan panah coretan tangan di kata kunci"
+      },
+      "emoji_drop": {
+        "name": "Emoji Drop",
+        "description": "Kata muncul saat diucapkan, dengan emoji di bawah momen besar"
+      },
+      "slam": {
+        "name": "Hantam",
+        "description": "Kata kunci raksasa menghantam layar"
+      },
+      "behind_head": {
+        "name": "Di Belakang Kepala",
+        "description": "Satu kata raksasa muncul di belakang pembicara"
+      },
+      "stat_counter": {
+        "name": "Penghitung Angka",
+        "description": "Angka yang diucapkan naik lalu tercap di tempatnya"
+      },
+      "kinetic_stack": {
+        "name": "Tumpukan Kinetik",
+        "description": "Hook menumpuk di layar dalam baris tebal"
+      },
+      "decode_glitch": {
+        "name": "Glitch Dekode",
+        "description": "Huruf teracak lalu terkunci di tempatnya"
+      },
+      "highlighter_swipe": {
+        "name": "Stabilo",
+        "description": "Kata muncul saat diucapkan; kata kunci masuk ke kotak berwarna"
+      },
+      "face_doodles": {
+        "name": "Coretan Wajah",
+        "description": "Kilau, tanduk, dan panah yang mengikuti wajah pembicara"
+      }
+    }
+  },
+  "sourceRange": {
+    "start": "Mulai",
+    "end": "Selesai",
+    "format": "Gunakan h:mm:ss, misalnya 1:30:00",
+    "first": "{minutes} menit pertama",
+    "last": "{minutes} menit terakhir",
+    "selected": "Memotong {length}. Memakai {minutes} menit.",
+    "problems": {
+      "invalid": "Masukkan waktu mulai dan selesai.",
+      "order": "Waktu selesai harus setelah waktu mulai.",
+      "outOfBounds": "Pilih waktu antara 0:00 dan {duration}.",
+      "tooShort": "Pilih minimal {min} menit.",
+      "tooLong": "Pilih paling lama {max} menit."
+    }
+  },
+  "tooLongPanel": {
+    "title": "Video {runtime} ini melebihi batas {minutes} menit kamu",
+    "body": "Pilih bagian sampai {minutes} menit dan kami hanya memotong bagian itu. Hanya bagian itu yang dihitung ke menitmu.",
+    "bodyUpgrade": "Pilih bagian sampai {minutes} menit dan kami hanya memotong bagian itu, atau upgrade ke {plan} untuk video sampai {nextMinutes} menit. Hanya bagian yang kamu pilih yang dihitung ke menitmu.",
+    "submit": "Potong bagian ini",
+    "cancel": "Pilih video lain",
+    "label": "Bagian video yang akan dipotong",
+    "upgradeTo": "Upgrade ke {plan} (sampai {minutes} menit per video)",
+    "checkoutFailed": "Checkout tidak terbuka. Coba lagi sebentar lagi."
+  },
+  "lengthErrors": {
+    "durationUnavailable": {
+      "title": "Kami tidak bisa membaca durasi video ini",
+      "body": "Kalau ini livestream yang masih berjalan, tunggu sampai selesai lalu tempel rekaman lengkapnya. Kalau sudah selesai, coba lagi dalam semenit. Tidak ada menit yang terpakai."
+    },
+    "tooLongNoRange": {
+      "title": "Video ini melebihi batas {minutes} menit kamu",
+      "body": "Video ini lebih panjang dari yang diizinkan paketmu, dan bagiannya tidak bisa dipilih di sini. Coba rekaman lengkapnya atau video yang lebih pendek. Tidak ada menit yang terpakai."
     }
   }
 }

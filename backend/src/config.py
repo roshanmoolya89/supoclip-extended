@@ -103,6 +103,8 @@ class Config:
             os.getenv("APIFY_LONG_VIDEO_SECONDS", "1800")
         )
 
+        # Video duration limits apply only in hosted mode (SELF_HOST=false).
+        # Self-hosted instances are not limited by video length.
         self.max_video_duration = int(os.getenv("MAX_VIDEO_DURATION", "5400"))
         self.max_source_part_duration_seconds = max(1, int(os.getenv(
             "MAX_SOURCE_PART_DURATION_SECONDS", str(self.max_video_duration)
@@ -110,15 +112,18 @@ class Config:
         self.max_source_video_duration_seconds = max(1, int(os.getenv(
             "MAX_SOURCE_VIDEO_DURATION_SECONDS", "43200"
         )))
-        # YouTube sources can be longer on paid tiers. Uploads continue to use
-        # max_video_duration regardless of plan.
+        # Per-video length cap for paid tiers, for every source (YouTube,
+        # Twitch, Kick and uploads). The names predate uploads following it.
         self.pro_youtube_max_video_duration = int(
-            os.getenv("PRO_YOUTUBE_MAX_VIDEO_DURATION", str(self.max_video_duration))
+            os.getenv("PRO_YOUTUBE_MAX_VIDEO_DURATION", "7200")
         )
         self.scale_youtube_max_video_duration = int(
             os.getenv("SCALE_YOUTUBE_MAX_VIDEO_DURATION", "10800")
         )
-        # 4 GB fits a full-length upload (the duration cap is 90 minutes) at a
+        self.team_youtube_max_video_duration = int(
+            os.getenv("TEAM_YOUTUBE_MAX_VIDEO_DURATION", "10800")
+        )
+        # 4 GB fits a full-length upload (two hours on Pro) at a
         # normal 1080p bitrate. Larger files make transcription, storage, and
         # rendering slow and fragile.
         self.max_video_upload_bytes = int(
@@ -163,6 +168,11 @@ class Config:
         self.media_orphan_grace_seconds = max(86400, int(os.getenv("MEDIA_ORPHAN_GRACE_SECONDS", "86400")))
         self.media_upload_concurrency = max(1, int(os.getenv("MEDIA_UPLOAD_CONCURRENCY", "3")))
         self.media_upload_daily_limit = max(1, int(os.getenv("MEDIA_UPLOAD_DAILY_LIMIT", "20")))
+        # A multipart upload with no activity for this long was abandoned (a
+        # closed tab never sends its abort). It stops holding a concurrency
+        # slot, and the cleanup worker aborts it. Finished parts count as
+        # activity, so a slow upload that keeps going is never cut off.
+        self.media_upload_stale_seconds = max(600, int(os.getenv("MEDIA_UPLOAD_STALE_SECONDS", "10800")))
         if self.media_storage == "s3" and not self.media_s3_bucket:
             raise ValueError("MEDIA_S3_BUCKET is required with MEDIA_STORAGE=s3")
 
@@ -170,6 +180,19 @@ class Config:
         self.redis_host = os.getenv("REDIS_HOST", "localhost")
         self.redis_port = int(os.getenv("REDIS_PORT", "6379"))
         self.redis_password = self._get_optional_env("REDIS_PASSWORD")
+        # arq's own defaults (1s, no retry while running) crash a worker when a
+        # loaded host is slow to open a connection; see workers/redis_settings.py.
+        self.redis_connect_timeout_seconds = max(
+            1, self._get_int_env("REDIS_CONNECT_TIMEOUT_SECONDS", 10)
+        )
+        self.redis_connect_retries = max(
+            0, self._get_int_env("REDIS_CONNECT_RETRIES", 5)
+        )
+        # A reply slower than this means the connection is dead (e.g. Redis
+        # restarted behind a proxy); arq connections then reconnect and retry.
+        self.redis_socket_timeout_seconds = max(
+            1, self._get_int_env("REDIS_SOCKET_TIMEOUT_SECONDS", 30)
+        )
 
         # Fail-safe: queued tasks should not stay queued forever
         self.queued_task_timeout_seconds = int(
@@ -188,6 +211,9 @@ class Config:
         # an account render two videos at the same time.
         self.video_job_user_concurrency = max(
             1, self._get_int_env("VIDEO_JOB_USER_CONCURRENCY", 1)
+        )
+        self.video_job_team_concurrency = max(
+            1, self._get_int_env("VIDEO_JOB_TEAM_CONCURRENCY", 3)
         )
         self.video_job_defer_seconds = min(
             300, max(5, self._get_int_env("VIDEO_JOB_DEFER_SECONDS", 20))
@@ -222,6 +248,14 @@ class Config:
         # Monthly allowance in minutes of source video; 0 or less means unlimited.
         self.pro_plan_minute_limit = int(os.getenv("PRO_PLAN_MINUTE_LIMIT", "600"))
         self.scale_plan_minute_limit = int(os.getenv("SCALE_PLAN_MINUTE_LIMIT", "1500"))
+        self.team_included_seats = max(1, self._get_int_env("TEAM_PLAN_INCLUDED_SEATS", 3))
+        self.team_plan_minute_limit = int(os.getenv("TEAM_PLAN_MINUTE_LIMIT", "3600"))
+        self.team_extra_seat_minute_limit = max(
+            0, self._get_int_env("TEAM_EXTRA_SEAT_MINUTE_LIMIT", 900)
+        )
+        self.team_plan_ai_edit_limit = max(
+            0, self._get_int_env("TEAM_PLAN_AI_EDIT_LIMIT", 300)
+        )
         self.cors_origins = self._get_csv_env(
             "CORS_ORIGINS",
             [
@@ -248,6 +282,10 @@ class Config:
         ).rstrip("/")
         self.discord_feedback_webhook_url = self._get_optional_env("DISCORD_FEEDBACK_WEBHOOK_URL")
         self.discord_sales_webhook_url = self._get_optional_env("DISCORD_SALES_WEBHOOK_URL")
+        # Hermes assistant (operator chat) route for every new submission, signed with Hermes' V2
+        # scheme. Server-configured: both set adds a read-only "hermes" webhook (docs/feedback.md).
+        self.hermes_feedback_webhook_url = self._get_optional_env("HERMES_FEEDBACK_WEBHOOK_URL")
+        self.hermes_feedback_webhook_secret = self._get_optional_env("HERMES_FEEDBACK_WEBHOOK_SECRET")
 
         # Cancellation reviews (docs/cancellation-reviews.md). Stripe signs each account's
         # endpoint with its own secret: "acct_A:whsec_...,acct_B:whsec_...". The legacy account
@@ -383,7 +421,7 @@ class Config:
         subscription_status: str | None,
         subscription_provider: str | None = None,
     ) -> int:
-        """Return the YouTube duration cap granted by an active entitlement."""
+        """Return the per-video duration cap (any source) granted by an active entitlement."""
         status = (subscription_status or "").lower()
         provider = (subscription_provider or "").lower()
         # past_due keeps the cap only while Stripe is still retrying the invoice.
@@ -393,11 +431,21 @@ class Config:
         if not entitled:
             return self.max_video_duration
 
+        if (plan or "").lower() == "team":
+            return self.team_youtube_max_video_duration
         if (plan or "").lower() == "scale":
             return self.scale_youtube_max_video_duration
         if (plan or "").lower() == "pro":
             return self.pro_youtube_max_video_duration
         return self.max_video_duration
+
+    def team_minute_limit_for_seats(self, seat_limit: int | None) -> int:
+        """Pooled monthly minute allowance for a Team plan with `seat_limit` seats."""
+        if self.team_plan_minute_limit <= 0:
+            return 0
+        seats = max(int(seat_limit or self.team_included_seats), self.team_included_seats)
+        extra_seats = max(seats - self.team_included_seats, 0)
+        return self.team_plan_minute_limit + extra_seats * self.team_extra_seat_minute_limit
 
     @staticmethod
     def _get_optional_env(name: str):

@@ -20,6 +20,16 @@ import json
 logger = logging.getLogger(__name__)
 
 
+class _KeepEditStyle:
+    """Sentinel: leave ``tasks.edit_style`` as stored."""
+
+    def __repr__(self) -> str:
+        return "KEEP_EDIT_STYLE"
+
+
+KEEP_EDIT_STYLE: Any = _KeepEditStyle()
+
+
 class TaskRepository:
     """Repository for task-related database operations."""
 
@@ -40,10 +50,15 @@ class TaskRepository:
         workflow: str = "highlights",
         workflow_options: Optional[Dict[str, Any]] = None,
         campaign_id: Optional[str] = None,
+        edit_style: Optional[Dict[str, Any]] = None,
         idempotency: Optional[tuple[str, str]] = None,
+        team_id: Optional[str] = None,
         commit: bool = True,
     ) -> str:
         """Create a new task and return its ID.
+
+        ``edit_style`` is ``EditStyle.to_json()``. Only a non-empty style adds the column, with a third INSERT
+        shape, so tasks without dynamic edits keep the two legacy statements byte for byte (and NULL in the row).
 
         ``idempotency`` is ``(key, request_hash)``. The key is bound in the same
         transaction as the task and its charge; if another request already
@@ -66,7 +81,32 @@ class TaskRepository:
             "campaign_id": campaign_id,
         }
         try:
-            if workflow == "highlights" and not workflow_options:
+            if edit_style:
+                # Dynamic edits: the column exists from the same migration as the flag that admits the style.
+                result = await db.execute(
+                    text("""
+                        INSERT INTO tasks (
+                            id, user_id, source_id, status, font_family, font_size, font_color,
+                            caption_template, include_broll, processing_mode,
+                            source_duration_seconds, campaign_id, workflow, workflow_options, edit_style,
+                            created_at, updated_at
+                        )
+                        VALUES (
+                            :task_id, :user_id, :source_id, :status, :font_family, :font_size, :font_color,
+                            :caption_template, :include_broll, :processing_mode,
+                            :source_duration_seconds, :campaign_id, :workflow, CAST(:workflow_options AS JSONB),
+                            CAST(:edit_style AS JSONB), NOW(), NOW()
+                        )
+                        RETURNING id
+                    """),
+                    {
+                        **params,
+                        "workflow": workflow,
+                        "workflow_options": json.dumps(workflow_options or {}),
+                        "edit_style": json.dumps(edit_style, sort_keys=True),
+                    },
+                )
+            elif workflow == "highlights" and not workflow_options:
                 # Plain highlights rely on the column defaults, so the insert is
                 # unchanged and still works before the workflows migration.
                 result = await db.execute(
@@ -106,8 +146,17 @@ class TaskRepository:
             returned_id = result.scalar()
             if not returned_id:
                 raise RuntimeError("Failed to create task: no ID returned")
+            if team_id:
+                # The workspace is set in the same transaction, so the three INSERT
+                # shapes above stay exactly what a personal task has always used.
+                await db.execute(
+                    text("UPDATE tasks SET team_id = :team_id WHERE id = :task_id"),
+                    {"team_id": team_id, "task_id": task_id},
+                )
             if charge_minutes:
-                await record_minute_usage(db, user_id, task_id, source_duration_seconds)
+                await record_minute_usage(
+                    db, user_id, task_id, source_duration_seconds, team_id=team_id
+                )
             if idempotency and not await claim_key(db, user_id, idempotency[0], idempotency[1], task_id):
                 raise TaskIdempotencyReplay()
             # The task, its charge and its key become visible together, before enqueueing.
@@ -116,7 +165,7 @@ class TaskRepository:
         except Exception:
             await db.rollback()
             raise
-        logger.info(f"Created task {task_id} for user {user_id}")
+        logger.info(f"Created task {task_id} for user {user_id} (team={team_id})")
         return str(task_id)
 
     @staticmethod
@@ -176,15 +225,18 @@ class TaskRepository:
         return metadata if isinstance(metadata, dict) else {}
 
     @staticmethod
-    async def find_recent_upload_task(db: AsyncSession, user_id: str, key: str):
+    async def find_recent_upload_task(
+        db: AsyncSession, user_id: str, key: str, *, team_id: Optional[str] = None
+    ):
         """In-progress upload task for this request, or one completed in the last 2 minutes."""
         if not key:
             return None
+        scope = "t.team_id = :team_id" if team_id else "t.user_id = :user AND t.team_id IS NULL"
         result = await db.execute(
-            text("""
+            text(f"""
                 SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id
                 FROM tasks t
-                WHERE t.user_id = :user
+                WHERE {scope}
                   AND t.source_metadata->>'upload_request_key' = :key
                   AND (
                     t.status IN ('queued', 'processing', 'pending')
@@ -193,56 +245,77 @@ class TaskRepository:
                 ORDER BY t.created_at DESC
                 LIMIT 1
             """),
-            {"user": user_id, "key": key},
+            {"user": user_id, "team_id": team_id, "key": key},
         )
         return result.first()
 
     @staticmethod
-    async def find_active_source_task(db: AsyncSession, user_id: str, source_key: str):
-        """This account's queued or processing task for the same video, if any.
+    async def find_active_source_task(
+        db: AsyncSession,
+        user_id: str,
+        source_key: str,
+        *,
+        edit_identity: Optional[tuple[Dict[str, Any], str]] = None,
+        team_id: Optional[str] = None,
+    ):
+        """This workspace's queued or processing task for the same video, if any.
 
         Tasks created before ``source_key`` was stored are matched by
         recomputing the key from the saved source URL.
+
+        ``edit_identity`` = ``(EditStyle.to_json(), caption_template)`` for a
+        request with dynamic edits: only an in-flight task with that same stored
+        style and template is the same job. Without it the request has no dynamic
+        edits, so an in-flight task that renders them is a different job and is
+        passed over; with no such task the lookup is unchanged.
         """
         if not user_id or not source_key:
             return None
+        if edit_identity is not None:
+            return await TaskRepository._find_active_source_task_with_style(
+                db, user_id, source_key, edit_identity, team_id=team_id
+            )
+        scope = TaskRepository._workspace_scope(team_id)
         direct = await db.execute(
             text(
-                """
-                SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id
+                f"""
+                SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id,
+                       t.edit_style, t.caption_template
                 FROM tasks t
-                WHERE t.user_id = :user
+                WHERE {scope}
                   AND t.status IN ('queued', 'processing')
                   AND t.source_metadata->>'batch_id' IS NULL
                   AND t.source_metadata->>'source_key' = :key
                 ORDER BY t.created_at ASC
-                LIMIT 1
                 """
             ),
-            {"user": user_id, "key": source_key},
+            {"user": user_id, "team_id": team_id, "key": source_key},
         )
-        found = direct.first()
-        if found is not None:
-            return found
+        for found in direct.all():
+            if not TaskRepository._renders_dynamic_edits(found):
+                return found
 
         from ..source_identity import source_key_for_url
 
         rows = await db.execute(
             text(
-                """
-                SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id, s.url AS source_url
+                f"""
+                SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id, s.url AS source_url,
+                       t.edit_style, t.caption_template
                 FROM tasks t
                 JOIN sources s ON s.id = t.source_id
-                WHERE t.user_id = :user
+                WHERE {scope}
                   AND t.status IN ('queued', 'processing')
                   AND t.source_metadata->>'batch_id' IS NULL
                   AND COALESCE(t.source_metadata->>'source_key', '') = ''
                 ORDER BY t.created_at ASC
                 """
             ),
-            {"user": user_id},
+            {"user": user_id, "team_id": team_id},
         )
         for row in rows:
+            if TaskRepository._renders_dynamic_edits(row):
+                continue
             if await source_key_for_url(db, user_id, row.source_url or "") == source_key:
                 return row
         return None
@@ -300,6 +373,86 @@ class TaskRepository:
         await db.commit()
 
     @staticmethod
+    def _workspace_scope(team_id: Optional[str]) -> str:
+        """WHERE fragment for one workspace's tasks; binds ``:team_id`` or ``:user``."""
+        return "t.team_id = :team_id" if team_id else "t.user_id = :user AND t.team_id IS NULL"
+
+    @staticmethod
+    def _renders_dynamic_edits(row: Any) -> bool:
+        """Was this task made with dynamic edits (an active intensity or an animated caption style)?"""
+        from ..edit_fx.jobs import fx_active
+        from ..edit_fx.settings import read_edit_style
+
+        return fx_active(read_edit_style(getattr(row, "edit_style", None)), getattr(row, "caption_template", None))
+
+    @staticmethod
+    async def _find_active_source_task_with_style(
+        db: AsyncSession,
+        user_id: str,
+        source_key: str,
+        edit_identity: tuple[Dict[str, Any], str],
+        *,
+        team_id: Optional[str] = None,
+    ):
+        from ..edit_fx.settings import read_edit_style
+        from ..source_identity import source_key_for_url
+
+        style, template = edit_identity
+        rows = await db.execute(
+            text(
+                f"""
+                SELECT t.id, t.source_metadata->>'processing_job_id' AS job_id,
+                       COALESCE(t.source_metadata->>'source_key', '') AS stored_key,
+                       t.edit_style, t.caption_template, s.url AS source_url
+                FROM tasks t
+                LEFT JOIN sources s ON s.id = t.source_id
+                WHERE {TaskRepository._workspace_scope(team_id)}
+                  AND t.status IN ('queued', 'processing')
+                ORDER BY t.created_at ASC
+                """
+            ),
+            {"user": user_id, "team_id": team_id},
+        )
+        for row in rows.all():
+            if (row.caption_template or "default") != template:
+                continue
+            if read_edit_style(row.edit_style).to_json() != style:
+                continue
+            if row.stored_key:
+                if row.stored_key == source_key:
+                    return row
+            elif await source_key_for_url(db, user_id, row.source_url or "") == source_key:
+                return row
+        return None
+
+    @staticmethod
+    async def has_fx_clips(db: Optional[AsyncSession], task_id: str) -> bool:
+        """Does any clip of this task carry dynamic edits (``generated_clips.fx_meta``)?
+
+        Such clips re-render on the video worker (``fx_clip_job``), never in an API request. False before the
+        migration, and for callers that unit-test a route without a database.
+        """
+        if db is None:
+            return False
+        try:
+            async with db.begin_nested():
+                result = await db.execute(
+                    text(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1 FROM generated_clips WHERE task_id = :task_id AND fx_meta IS NOT NULL
+                        )
+                        """
+                    ),
+                    {"task_id": task_id},
+                )
+                return bool(result.scalar())
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "42703":
+                raise
+            return False
+
+    @staticmethod
     async def get_task_by_id(
         db: AsyncSession, task_id: str
     ) -> Optional[Dict[str, Any]]:
@@ -335,6 +488,7 @@ class TaskRepository:
         return {
             "id": row.id,
             "user_id": row.user_id,
+            "team_id": getattr(row, "team_id", None),
             "source_id": row.source_id,
             "source_title": row.source_title,
             "source_type": row.source_type,
@@ -371,6 +525,7 @@ class TaskRepository:
             "campaign_id": getattr(row, "campaign_id", None),
             "creator_mentions": getattr(row, "creator_mentions", None) or {},
             "creator_mentions_status": getattr(row, "creator_mentions_status", None),
+            "edit_style": getattr(row, "edit_style", None),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
         }
@@ -463,8 +618,45 @@ class TaskRepository:
         font_color: Optional[str],
         caption_template: str,
         include_broll: bool,
+        *,
+        edit_style: Any = KEEP_EDIT_STYLE,
     ) -> None:
-        """Update task styling settings."""
+        """Update task styling settings.
+
+        ``edit_style`` (``EditStyle.to_json()``) is written only when passed: ``{}`` stores NULL (off), and the
+        default ``KEEP_EDIT_STYLE`` leaves the column and the legacy statement untouched.
+        """
+        params = {
+            "task_id": task_id,
+            "font_family": font_family,
+            "font_size": font_size,
+            "font_color": font_color,
+            "caption_template": caption_template,
+            "include_broll": include_broll,
+        }
+        if edit_style is not KEEP_EDIT_STYLE:
+            async with db.begin_nested():
+                await db.execute(
+                    text(
+                        """
+                        UPDATE tasks
+                        SET font_family = :font_family,
+                            font_size = :font_size,
+                            font_color = :font_color,
+                            caption_template = :caption_template,
+                            include_broll = :include_broll,
+                            edit_style = CAST(:edit_style AS JSONB),
+                            updated_at = NOW()
+                        WHERE id = :task_id
+                        """
+                    ),
+                    {
+                        **params,
+                        "edit_style": json.dumps(edit_style, sort_keys=True) if edit_style else None,
+                    },
+                )
+            await commit_unless_editing(db)
+            return
         try:
             async with db.begin_nested():
                 await db.execute(
@@ -480,14 +672,7 @@ class TaskRepository:
                         WHERE id = :task_id
                         """
                     ),
-                    {
-                        "task_id": task_id,
-                        "font_family": font_family,
-                        "font_size": font_size,
-                        "font_color": font_color,
-                        "caption_template": caption_template,
-                        "include_broll": include_broll,
-                    },
+                    params,
                 )
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) != "42703":
@@ -580,17 +765,27 @@ class TaskRepository:
 
     @staticmethod
     async def get_user_tasks(
-        db: AsyncSession, user_id: str, limit: int = 50
+        db: AsyncSession,
+        user_id: str,
+        limit: int = 50,
+        *,
+        team_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Get all tasks for a user."""
-        params = {"user_id": user_id, "limit": limit}
+        """Get all tasks for a personal workspace or a team workspace."""
+        params: Dict[str, Any] = {"user_id": user_id, "team_id": team_id, "limit": limit}
+        where_clause = (
+            "t.team_id = :team_id"
+            if team_id
+            else "t.user_id = :user_id AND t.team_id IS NULL"
+        )
         try:
             async with db.begin_nested():
                 # Series, recap and trailer covers are the first output (Part 1),
                 # not the best-scored one: they have no scores.
                 result = await db.execute(
-                    text("""
+                    text(f"""
                         SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
+                               u.name as created_by_name,
                                (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
                                (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
                                (SELECT id FROM generated_clips WHERE task_id = t.id
@@ -599,7 +794,8 @@ class TaskRepository:
                                 LIMIT 1) as cover_clip_id
                         FROM tasks t
                         LEFT JOIN sources s ON t.source_id = s.id
-                        WHERE t.user_id = :user_id
+                        LEFT JOIN users u ON t.user_id = u.id
+                        WHERE {where_clause}
                         ORDER BY t.created_at DESC
                         LIMIT :limit
                     """),
@@ -608,8 +804,9 @@ class TaskRepository:
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) != "42703":
                 raise
+            fallback_where = "t.team_id = :team_id" if team_id else "t.user_id = :user_id"
             result = await db.execute(
-                text("""
+                text(f"""
                     SELECT t.*, s.title as source_title, s.type as source_type, s.url as source_url,
                            (SELECT COUNT(*) FROM generated_clips WHERE task_id = t.id) as clips_count,
                            (SELECT MAX(virality_score) FROM generated_clips WHERE task_id = t.id) as top_virality_score,
@@ -617,7 +814,7 @@ class TaskRepository:
                             ORDER BY virality_score DESC NULLS LAST, clip_order ASC LIMIT 1) as cover_clip_id
                     FROM tasks t
                     LEFT JOIN sources s ON t.source_id = s.id
-                    WHERE t.user_id = :user_id
+                    WHERE {fallback_where}
                     ORDER BY t.created_at DESC
                     LIMIT :limit
                 """),
@@ -633,6 +830,8 @@ class TaskRepository:
                 {
                     "id": row.id,
                     "user_id": row.user_id,
+                    "team_id": getattr(row, "team_id", None),
+                    "created_by_name": getattr(row, "created_by_name", None),
                     "source_id": row.source_id,
                     "source_title": row.source_title,
                     "batch_id": getattr(row, "batch_id", None),

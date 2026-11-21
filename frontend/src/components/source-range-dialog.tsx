@@ -56,9 +56,9 @@ export function SourceRangeDialog({ choices, payload, onClose }: {
         body: JSON.stringify({ ...payload, source_processing: selection }),
       });
       if (!response.ok) throw new Error(formatSupportMessage(await parseApiError(response, t("requestFailed"))));
-      const batch = await response.json();
-      if (!batch.batch_id) throw new Error(t("requestFailed"));
-      window.location.href = taskPathFromCreate(batch);
+      const result = await response.json();
+      if (!result.batch_id && !result.task_id) throw new Error(t("requestFailed"));
+      window.location.href = taskPathFromCreate(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("requestFailed"));
       inFlight.current = false;

@@ -17,16 +17,29 @@
       "featureCrop": "Face-aware 9:16 vertical cropping",
       "featureCaptions": "Word-synced animated captions",
       "featureExports": "YouTube Shorts, TikTok, and Instagram Reels exports",
-      "featureSelfHost": "Open-source self-hosting",
-      "offerCategory": "Self-hosted open-source edition",
+      "featureSelfHost": "Self-host free for noncommercial use and individual creators",
+      "offerCategory": "Self-hosting for noncommercial use and individual creators",
       "ios": "The SupoClip iOS app: clip long videos into captioned vertical shorts from your iPhone.",
       "website": "Open-source AI video clipping for short-form content."
     }
   },
+  "community": {
+    "eyebrow": "SupoClip on Discord",
+    "title": "Make better clips together.",
+    "body": "Get a second opinion on a cut, trade editing tips, and tell us what would make SupoClip better.",
+    "join": "Join on Discord",
+    "activities": {
+      "showcase": "Share a clip and get feedback",
+      "tips": "Swap editing tips",
+      "ideas": "Vote on feature ideas"
+    }
+  },
   "footer": {
     "tagline": "Open-source AI video clipper. Use the hosted app or run it on your own infrastructure.",
+    "licenseNotice": "Individual creators can self-host and monetize for free. Companies, agencies, and paid hosting require <license>written permission</license>.",
     "github": "GitHub",
     "ios": "iOS App",
+    "discord": "Discord community",
     "columns": {
       "guides": "Guides",
       "compare": "Compare",
@@ -144,6 +157,12 @@
       "label": "Twitch VOD to Shorts",
       "description": "Review spoken highlights, preserve gameplay context, and export vertical clips."
     },
+    "blog_how_to_clip_gta_6": {
+      "eyebrow": "GTA 6 clipping",
+      "title": "How to clip GTA 6",
+      "label": "How to clip GTA 6",
+      "description": "What clipping campaigns pay, Rockstar's rules, and the workflow from VOD to vertical clips."
+    },
     "blog_repurpose_webinar_clips": {
       "eyebrow": "Webinar repurposing",
       "title": "Repurpose a webinar into social media clips",
@@ -170,6 +189,9 @@
     },
     "faq": {
       "label": "FAQ"
+    },
+    "examples": {
+      "label": "Example clips"
     }
   },
   "nav": {
@@ -186,7 +208,8 @@
     "openHosted": "Open Hosted App",
     "toggleMenu": "Toggle menu",
     "publishing": "Publishing",
-    "faq": "FAQ"
+    "faq": "FAQ",
+    "examples": "Examples"
   },
   "hero": {
     "badge": "Open source and self-hostable. Also on iPhone.",
@@ -297,6 +320,61 @@
         "description": "One-click encodes for Shorts, TikTok, and Reels, with stock B-roll when a clip needs it."
       }
     }
+  },
+  "dynamicEdits": {
+    "eyebrow": "Dynamic edits",
+    "title": "Clips that look cut by a pro editor",
+    "body": "Pick an edit intensity. The AI finds the moments that matter and hits them with captions, punch-ins, sound and music. Same clip, four looks: switch while it plays.",
+    "switcherLabel": "Edit intensity",
+    "intensity": {
+      "off": {
+        "label": "Off",
+        "description": "Clean cuts and your usual captions, with nothing added."
+      },
+      "subtle": {
+        "label": "Subtle",
+        "description": "A podcast-clip feel: a reframe now and then, over a quiet music bed."
+      },
+      "bold": {
+        "label": "Bold",
+        "description": "Hormozi-style punch-ins that hold, word-by-word captions with a keyword box, and the occasional hit on a cut."
+      },
+      "max": {
+        "label": "Max",
+        "description": "MrBeast-style heavy captions, more reframes and pushes, flashes at cuts, sound effects and a music bed."
+      }
+    },
+    "player": {
+      "label": "Clip at {intensity}",
+      "play": "Play",
+      "pause": "Pause",
+      "mute": "Mute",
+      "unmute": "Turn sound on",
+      "tapForSound": "Tap for sound"
+    },
+    "broll": {
+      "title": "At Max, with b-roll",
+      "caption": "The episode's own cutaways fill the vertical frame instead of shrinking into a strip, with the captions, hits and music running on top."
+    },
+    "points": {
+      "captions": {
+        "title": "Captions that land word by word",
+        "description": "Animated styles put the key word in a box, drop in an emoji, or tuck a word behind the speaker's head. Swearing is bleeped and shown as f***."
+      },
+      "motion": {
+        "title": "Punch-ins and reframes on the beat",
+        "description": "The AI picks the lines that matter, and the frame pushes in, cuts closer or flashes right on them."
+      },
+      "sound": {
+        "title": "Sound and music under the voice",
+        "description": "Hits on the cuts and a music bed in the clip's mood, from chill to aggressive, mixed under every word."
+      },
+      "studio": {
+        "title": "Everything stays editable",
+        "description": "Change the intensity of clips you already have, or fine-tune a single effect in the clip studio."
+      }
+    },
+    "source": "Both clips were made by SupoClip from <link>{title}</link>."
   },
   "editor": {
     "eyebrow": "Editor",
@@ -421,7 +499,28 @@
     },
     "publishPlatforms": "Post clips to YouTube Shorts and TikTok",
     "schedulingPlatforms": "Schedule clips to YouTube Shorts and TikTok",
-    "schedulingSoon": "Scheduling to Instagram"
+    "schedulingSoon": "Scheduling to Instagram",
+    "team": {
+      "badge": "Teams & Agencies",
+      "description": "For clipping crews, agencies, and creators with editors.",
+      "seatAddon": "Includes {seats} seats · +${price}/extra seat (+{hours}h)",
+      "seatsLabel": "{count} seats",
+      "decreaseSeats": "Decrease seats",
+      "increaseSeats": "Increase seats",
+      "cta": "Start a Team",
+      "features": {
+        "pooledHours": "{hours} pooled hours of video/month",
+        "seats": "{seats} seats with shared clip library",
+        "quality": "Full HD {resolution} clips · videos up to {hours}h each",
+        "sharedWorkspace": "Social scheduling & {aiEdits} pooled AI edits/mo",
+        "roles": "Owner, Admin & Member roles + faster concurrency",
+        "aiEdits": "{aiEdits} pooled AI edits/mo"
+      }
+    },
+    "limits": {
+      "monthly": "Video per month",
+      "perVideo": "Max length per video"
+    }
   },
   "faq": {
     "eyebrow": "FAQ",
@@ -438,7 +537,7 @@
       },
       "minutes": {
         "question": "How are minutes counted?",
-        "answer": "Plans are measured in minutes of source video, not in clips. Pro includes {proHours} hours a month and Creator {creatorHours} hours. A 30-minute video uses 30 minutes, however many clips come out of it. Allowances reset every month, on yearly plans too."
+        "answer": "Plans are measured in minutes of source video, not in clips. Pro includes {proHours} hours a month and Creator {creatorHours} hours. A 30-minute video uses 30 minutes, however many clips come out of it. Allowances reset every month, on yearly plans too. Each video can be up to {proMinutes} minutes long on Pro and {creatorMinutes} minutes on Creator."
       },
       "publishing": {
         "question": "Can SupoClip post to TikTok and Instagram?",
@@ -454,7 +553,7 @@
       },
       "selfHost": {
         "question": "Is it really free to self-host?",
-        "answer": "Yes. SupoClip is open source under AGPL-3.0 and runs with Docker Compose on your own machine. You only pay for the transcription and AI providers you choose, if any."
+        "answer": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC."
       },
       "cancel": {
         "question": "Can I cancel anytime?",
@@ -463,13 +562,13 @@
     }
   },
   "openSource": {
-    "badge": "AGPL-3.0 licensed",
+    "badge": "SupoClip Noncommercial Source License",
     "title": "Built in the open",
-    "body": "Fully open source. Self-host on your infrastructure, contribute features, or fork it and make it yours.",
+    "body": "Browse the code and self-host SupoClip for noncommercial use, or as an individual creator for your own monetized channels.",
     "commandLabel": "self-host",
     "comment": "# add a transcription + LLM provider to .env",
     "facts": {
-      "license": "AGPL-3.0, with every line on GitHub",
+      "license": "SupoClip allows noncommercial self-hosting and forks, and individual creators can self-host it to make clips for their own monetized channels. Companies, agencies, client work, and paid hosting require prior written permission from Shiori LLC.",
       "docker": "One Docker Compose command to run it yourself",
       "models": "Bring your own models: Gemini, OpenAI, Anthropic, or Ollama"
     },
@@ -483,7 +582,7 @@
   },
   "cta": {
     "title": "Your next video is already a week of content.",
-    "body": "Paste a link and see what SupoClip finds. Use the hosted app, or self-host the open-source version for free."
+    "body": "Paste a link and see what SupoClip finds. Use the hosted app, or self-host it for noncommercial use or as an individual creator."
   },
   "faqPage": {
     "title": "Languages, captions, and clipping",

@@ -11,7 +11,7 @@
   },
   "highlights": {
     "videos": "{count} Videos jeden Monat geschnitten",
-    "youtube": "YouTube-Videos bis {length}",
+    "youtube": "Videos bis {length} pro Video",
     "fonts": "Eigene Schriften, B-roll und Untertitelvorlagen",
     "priority": "Bevorzugte Verarbeitung",
     "minutes": "{length} Video pro Monat",
@@ -45,7 +45,7 @@
     "start": {
       "eyebrow": "Wenn du so weit bist",
       "title": "Mach aus langen Videos Clips, die du direkt posten kannst",
-      "body": "Wähl einen gehosteten Plan, dann übernehmen wir die Verarbeitung, oder hoste die Open-Source-App kostenlos auf deinem Computer."
+      "body": "Wähl einen gehosteten Plan, dann übernehmen wir die Verarbeitung, oder hoste die App auf deinem Computer, für nichtkommerzielle Zwecke oder als einzelner Creator."
     },
     "limit": {
       "eyebrow": "Was für ein Monat",
@@ -62,8 +62,8 @@
       "eyebrow": "Ein langes",
       "title": "{plan} schafft dieses Video von {runtime}",
       "fallbackPlan": "Ein größerer Plan",
-      "body": "{plan} unterstützt YouTube-Videos bis {length}. {next} schafft bis zu {nextLength}, damit läuft dieses Video direkt durch. Dieser Versuch hat keine Minuten verbraucht.",
-      "bodyNoNext": "{plan} unterstützt YouTube-Videos bis {length}. Dieser Versuch hat keine Minuten verbraucht."
+      "body": "{plan} schafft Videos bis {length}. {next} schafft bis zu {nextLength}, damit läuft dieses Video direkt durch. Dieser Versuch hat keine Minuten verbraucht.",
+      "bodyNoNext": "{plan} schafft Videos bis {length}. Dieser Versuch hat keine Minuten verbraucht."
     },
     "fonts": {
       "eyebrow": "Mach es zu deinem",
@@ -75,6 +75,19 @@
       "title": "Mehr mit {plan}",
       "titleFallback": "Pläne für jeden Creator",
       "body": "Mehr Video pro Monat, Full-HD-Clips, längere Quellen und bevorzugte Verarbeitung."
+    },
+    "member": {
+      "eyebrow": "Dein Limit in {team}",
+      "pausedTitle": "Dein Platz ist für neue Videos pausiert",
+      "pausedBody": "Ein Team-Admin hat die Videogenerierung für deinen Platz pausiert. Bitte ihn, sie wieder zu aktivieren. Dieser Versuch hat keine Minuten verbraucht.",
+      "title": "Du hast deine {limit} Minuten für diesen Monat genutzt",
+      "titleShort": "Dieses Video braucht {required} Minuten, in deinem Limit sind noch {remaining}",
+      "bodyRefresh": "Ein Team-Admin hat dein Limit auf {limit} Minuten pro Monat gesetzt. Es wird am {date} erneuert, oder bitte einen Admin, es zu erhöhen. Dieser Versuch hat keine Minuten verbraucht.",
+      "bodyPeriod": "Ein Team-Admin hat dein Limit auf {limit} Minuten pro Monat gesetzt. Es wird nächsten Monat erneuert, oder bitte einen Admin, es zu erhöhen. Dieser Versuch hat keine Minuten verbraucht."
+    },
+    "teamStart": {
+      "title": "{team} braucht einen Team-Tarif, um Clips zu erstellen",
+      "body": "Clips hier nutzen die gemeinsamen Stunden des Teams. Dafür braucht das Team zuerst einen aktiven Team-Tarif."
     }
   },
   "illustration": {
@@ -108,5 +121,8 @@
     "yearly": "Jährlich",
     "monthsFree": "{count, plural, one {# Monat gratis} other {# Monate gratis}}"
   },
-  "comingSoon": "Demnächst"
+  "comingSoon": "Demnächst",
+  "teamWorkspaceBody": "{team} nutzt ein gemeinsames Team-Abo. Eigentümer können den Tarif aktivieren oder Plätze hinzufügen, um das Stundenkontingent zu erhöhen.",
+  "manageTeamSeats": "Team & Plätze verwalten",
+  "teamAskOwner": "{team} nutzt ein gemeinsames Team-Abo. Bitte den Team-Eigentümer, den Tarif zu starten oder Plätze hinzuzufügen."
 }
