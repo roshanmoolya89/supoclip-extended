@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Megaphone, Star, X } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SocialProviderIcon } from "@/components/social-provider-icon";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -46,14 +49,15 @@ interface ViewsTimeseries {
 
 const RANGES = [7, 30, 90] as const;
 
-function ViewsSection() {
+function ViewsSection({ campaignId }: { campaignId?: string | null }) {
   const t = useTranslations("analytics");
   const [range, setRange] = useState<(typeof RANGES)[number]>(30);
   const [series, setSeries] = useState<ViewsTimeseries | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/social/performance/timeseries?days=${range}`, { cache: "no-store" })
+    const campParam = campaignId && campaignId !== "all" ? `&campaign_id=${encodeURIComponent(campaignId)}` : "";
+    fetch(`/api/social/performance/timeseries?days=${range}${campParam}`, { cache: "no-store" })
       .then(async (response) => (response.ok ? ((await response.json()) as ViewsTimeseries) : null))
       .then((data) => {
         if (!cancelled && data) setSeries(data);
@@ -62,7 +66,7 @@ function ViewsSection() {
     return () => {
       cancelled = true;
     };
-  }, [range]);
+  }, [range, campaignId]);
 
   return (
     <section>
@@ -98,22 +102,48 @@ function ViewsSection() {
   );
 }
 
-export default function AnalyticsPage() {
+function AnalyticsContent() {
   const t = useTranslations("analytics");
+  const searchParams = useSearchParams();
+  const initialCampaign = searchParams.get("campaign") || "all";
+
   const { data: session, isPending } = useSession();
+  const [selectedCampaign, setSelectedCampaign] = useState<string>(initialCampaign);
+  const [campaignOptions, setCampaignOptions] = useState<
+    Array<{ id: string | null; name: string; is_default?: boolean }>
+  >([]);
   const [performance, setPerformance] = useState<PerformanceSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const socialAccess = useSocialAccess(Boolean(session?.user?.id));
 
+  // Sync state if query param changes externally
+  useEffect(() => {
+    const urlCampaign = searchParams.get("campaign");
+    if (urlCampaign && urlCampaign !== selectedCampaign) {
+      setSelectedCampaign(urlCampaign);
+    }
+  }, [searchParams, selectedCampaign]);
+
   useEffect(() => {
     if (!session?.user?.id || !socialAccess) return;
-    fetch("/api/social/performance", { cache: "no-store" })
+    const query = selectedCampaign !== "all" ? `?campaign_id=${encodeURIComponent(selectedCampaign)}` : "";
+    fetch(`/api/social/performance${query}`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error(t("loadError"));
-        setPerformance((await response.json()) as PerformanceSummary);
+        const data = (await response.json()) as PerformanceSummary;
+        setPerformance(data);
+        if (data.by_campaign && data.by_campaign.length > 0) {
+          setCampaignOptions(
+            data.by_campaign.map((c) => ({
+              id: c.campaign_id,
+              name: c.campaign_name,
+              is_default: c.is_default,
+            })),
+          );
+        }
       })
       .catch((err) => setError(err instanceof Error ? err.message : t("loadError")));
-  }, [session?.user?.id, socialAccess, t]);
+  }, [session?.user?.id, socialAccess, selectedCampaign, t]);
 
   if (isPending) {
     return (
@@ -134,19 +164,54 @@ export default function AnalyticsPage() {
     );
   }
 
+  const activeCampaignName =
+    campaignOptions.find((c) => (c.id ?? "unassigned") === selectedCampaign)?.name ?? selectedCampaign;
+
   return (
     <main className={PAGE}>
-      <div className="mb-8">
-        <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
-        <p className="mt-2 text-muted-foreground">
-          {t("intro")}
-        </p>
+      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-3xl font-bold tracking-tight">{t("title")}</h1>
+          <p className="mt-2 text-muted-foreground">{t("intro")}</p>
+        </div>
+        {campaignOptions.length > 0 && (
+          <div className="flex items-center gap-2">
+            <Megaphone className="size-4 text-muted-foreground shrink-0" />
+            <Select value={selectedCampaign} onValueChange={setSelectedCampaign}>
+              <SelectTrigger className="w-[200px] text-xs">
+                <SelectValue placeholder={t("allCampaigns")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{t("allCampaigns")}</SelectItem>
+                {campaignOptions.map((camp) => (
+                  <SelectItem key={camp.id ?? "unassigned"} value={camp.id ?? "unassigned"}>
+                    {camp.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
 
+      {selectedCampaign !== "all" && (
+        <div className="mb-6 flex items-center justify-between rounded-lg border bg-muted/40 px-4 py-2.5 text-sm">
+          <div className="flex items-center gap-2">
+            <span className="text-muted-foreground">
+              {t("filteredByCampaign", { name: activeCampaignName })}
+            </span>
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => setSelectedCampaign("all")} className="h-7 gap-1 px-2 text-xs">
+            <X className="size-3.5" />
+            {t("clearFilter")}
+          </Button>
+        </div>
+      )}
+
       {socialAccess === false ? (
-        <p className="text-sm text-muted-foreground">
-          {t("unavailable")}
-        </p>
+        <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+          <p>{t("unavailable")}</p>
+        </div>
       ) : error ? (
         <p className="text-sm text-destructive">{error}</p>
       ) : !performance ? (
@@ -176,7 +241,7 @@ export default function AnalyticsPage() {
             <StatTile label={t("comments")} value={formatMetric(sum(performance.by_provider.map((row) => row.total_comments)))} />
           </section>
 
-          <ViewsSection />
+          <ViewsSection campaignId={selectedCampaign} />
 
           <section className="rounded-xl border bg-muted/50 p-4 text-sm">
             {performance.personalization_active ? (
@@ -192,6 +257,57 @@ export default function AnalyticsPage() {
               </p>
             )}
           </section>
+
+          {/* Campaign breakdown table when viewing all campaigns */}
+          {selectedCampaign === "all" && performance.by_campaign && performance.by_campaign.length > 0 && (
+            <section>
+              <h2 className={SECTION_HEADING}>{t("byCampaign")}</h2>
+              <div className="overflow-x-auto rounded-xl border bg-background">
+                <table className="w-full text-sm">
+                  <thead className={TABLE_HEAD}>
+                    <tr>
+                      <th className="px-3 py-2 font-medium">{t("campaign")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("posts")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("views")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("avgViews")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("likes")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("engagement")}</th>
+                      <th className="px-3 py-2 font-medium text-right">{t("predicted")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="tabular-nums">
+                    {performance.by_campaign.map((row) => (
+                      <tr
+                        key={row.campaign_id ?? "unassigned"}
+                        onClick={() => setSelectedCampaign(row.campaign_id ?? "unassigned")}
+                        className="cursor-pointer border-t hover:bg-muted/50 transition-colors"
+                      >
+                        <td className="px-3 py-2">
+                          <span className="flex items-center gap-1.5 font-medium">
+                            {row.campaign_name}
+                            {row.is_default && (
+                              <Badge variant="secondary" className="px-1.5 py-0 text-[10px] gap-1">
+                                <Star className="size-2.5" />
+                                {t("defaultBadge", { defaultValue: "Default" })}
+                              </Badge>
+                            )}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-right">{row.posts}</td>
+                        <td className="px-3 py-2 text-right">{formatMetric(row.total_views)}</td>
+                        <td className="px-3 py-2 text-right">{formatMetric(row.avg_views)}</td>
+                        <td className="px-3 py-2 text-right">{formatMetric(row.total_likes)}</td>
+                        <td className="px-3 py-2 text-right">{formatPercent(row.avg_engagement_rate)}</td>
+                        <td className="px-3 py-2 text-right">
+                          {row.avg_predicted_score === null ? "—" : Math.round(row.avg_predicted_score)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           {performance.top_posts.length > 0 && (
             <section>
@@ -321,5 +437,19 @@ export default function AnalyticsPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function AnalyticsPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className={PAGE}>
+          <Skeleton className="h-64 w-full" />
+        </main>
+      }
+    >
+      <AnalyticsContent />
+    </Suspense>
   );
 }

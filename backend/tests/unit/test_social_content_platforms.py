@@ -37,12 +37,18 @@ def test_non_strings_and_blanks_are_not_handles():
     assert normalize_handle("youtube", 42) is None
 
 
-def test_tiktok_uses_the_generic_spec_with_its_handle_rules():
+def test_tiktok_uses_dedicated_spec_with_its_handle_rules():
     spec = get_platform("tiktok")
-    assert not spec.dedicated
-    assert spec.hashtag_max is None
+    assert spec.dedicated
+    assert spec.hashtag_max == 30
     assert normalize_handle("tiktok", "@roshan_89") == "roshan_89"
     assert normalize_handle("tiktok", "r") is None
+
+
+def test_unknown_platform_uses_generic_spec():
+    spec = get_platform("custom_network")
+    assert not spec.dedicated
+    assert spec.hashtag_max is None
 
 
 def test_mentions_resolve_per_platform_with_placeholders():

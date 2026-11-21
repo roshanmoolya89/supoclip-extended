@@ -372,13 +372,17 @@ def test_editor_keeps_generated_font_and_size_extremes():
     tiktok = initial_caption_style({"caption_template": "tiktok"}, {}, True, 1080, 1920)
     assert tiktok["font"] == "TikTokSans-Bold"
 
+    misfitz = initial_caption_style({"caption_template": "misfitz_campaign"}, {}, True, 1080, 1920)
+    assert misfitz["font"] == "Montserrat-Variable-wght"
+    assert misfitz["template"] == "misfitz_campaign"
+
     largest = initial_caption_style({"font_size": 72}, {}, True, 1080, 1920)
     assert largest["size"] == 132
 
     # "original" clips keep the source size; the editor re-expresses it per 1080 px.
     landscape = initial_caption_style({"font_size": 24}, {}, True, 1920, 1080)
     assert landscape["size"] == round(round(24 * 1920 / 560) * 1080 / 1920)
-    for style in (tiktok, largest, landscape):
+    for style in (tiktok, misfitz, largest, landscape):
         EditDocument.model_validate(
             {"segments": [{"id": "s", "start": 0, "end": 1}], "captions": style}
         )

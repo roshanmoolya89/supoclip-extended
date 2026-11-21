@@ -110,7 +110,7 @@ async def queued_video_tasks(db, user_id: str) -> list[tuple[str, str | None]]:
             SELECT id, source_metadata->>'processing_job_id' AS job_id
             FROM tasks
             WHERE user_id = :user AND status = 'queued'
-            ORDER BY created_at ASC, id ASC
+            ORDER BY created_at ASC, part_index ASC NULLS FIRST, id ASC
             """
         ),
         {"user": user_id},

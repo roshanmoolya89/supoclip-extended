@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Copy, Hash, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
@@ -77,7 +77,7 @@ export function ClipSocialCopy({
   }, [initialContent]);
 
   // Fetch content for this clip
-  const loadContent = async () => {
+  const loadContent = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/tasks/${taskId}/social-content?clip_id=${clipId}`, {
@@ -96,13 +96,13 @@ export function ClipSocialCopy({
     } finally {
       setLoading(false);
     }
-  };
+  }, [taskId, clipId, activePlatform]);
 
   useEffect(() => {
     if (!initialContent || initialContent.length === 0) {
       void loadContent();
     }
-  }, [taskId, clipId]);
+  }, [initialContent, loadContent]);
 
   // Set default active platform once content is available
   useEffect(() => {

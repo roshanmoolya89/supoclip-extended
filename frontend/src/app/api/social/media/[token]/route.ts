@@ -6,7 +6,7 @@ import { createProxyResponse, fetchBackend } from "@/server/backend-api";
 // only credential; it expires a few hours after publishing starts.
 const SAFE_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
-export async function GET(
+async function proxyMedia(
   request: Request,
   { params }: { params: Promise<{ token: string }> },
 ) {
@@ -16,7 +16,7 @@ export async function GET(
   }
 
   const upstream = await fetchBackend(`/social/media/${token}`, {
-    method: "GET",
+    method: request.method,
     extraHeaders: {
       ...(request.headers.get("range") ? { Range: request.headers.get("range") as string } : {}),
       ...(request.headers.get("if-range")
@@ -29,11 +29,4 @@ export async function GET(
   return createProxyResponse(upstream);
 }
 
-export async function HEAD(
-  request: Request,
-  context: { params: Promise<{ token: string }> },
-) {
-  const response = await GET(request, context);
-  await response.body?.cancel().catch(() => undefined);
-  return new Response(null, { status: response.status, headers: response.headers });
-}
+export { proxyMedia as GET, proxyMedia as HEAD };

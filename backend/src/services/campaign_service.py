@@ -467,6 +467,30 @@ class CampaignService:
         await self.get_campaign(user_id, campaign_id)
         return await CampaignRepository.delete_campaign(self.db, user_id, campaign_id)
 
+    async def get_campaign_analytics(self, user_id: str, campaign_id: str) -> Dict[str, Any]:
+        """Detailed audience performance analytics for a single campaign."""
+        campaign = await self.get_campaign(user_id, campaign_id)
+        from .social_service import SocialService
+
+        social_service = SocialService(self.db)
+        performance = await social_service.get_performance_summary(
+            user_id, campaign_id=campaign_id
+        )
+        return {
+            "campaign": campaign,
+            "performance": performance,
+        }
+
+    async def get_campaigns_analytics_overview(self, user_id: str) -> Dict[str, Any]:
+        """Aggregate audience performance across all user campaigns."""
+        from .social_service import SocialService
+
+        social_service = SocialService(self.db)
+        by_campaign = await social_service.repo.get_performance_by_campaign(self.db, user_id)
+        return {
+            "campaigns": by_campaign,
+        }
+
     async def extract_rules_from_brief(
         self,
         raw_brief: str,

@@ -1,9 +1,9 @@
 """Per-platform rules for generated post content.
 
 Each adapter knows how a platform formats a creator mention, what a valid
-handle looks like, and the title, caption and hashtag limits. YouTube and
-Instagram have dedicated specs. Every other provider (TikTok today) uses the
-generic spec, which only enforces the caption limit.
+handle looks like, and the title, caption and hashtag limits. YouTube, Instagram,
+TikTok, X/Twitter, LinkedIn, Threads, and Facebook have dedicated specs.
+Unknown custom providers use the generic spec, which only enforces the caption limit.
 
 The content generator writes ``{{mention.<provider>}}`` wherever it has no
 handle for that platform, and lists the token in ``unresolved`` so the review
@@ -135,8 +135,6 @@ FACEBOOK = PlatformSpec(
 )
 
 GENERIC = PlatformSpec(provider="generic", caption_max=TIKTOK_CAPTION_MAX, dedicated=False)
-
-_TIKTOK_HANDLE_RE = TIKTOK.handle_re
 
 _SPECS: Dict[str, PlatformSpec] = {
     "youtube": YOUTUBE,

@@ -92,7 +92,7 @@ def test_playlist_fetch_uses_proxy_client_and_counts_bytes(monkeypatch):
     assert 'fragments' not in fmt
 
 
-@pytest.mark.parametrize('size,limit', [(4_000_001, 0), (100, 50)])
+@pytest.mark.parametrize('size,limit', [(16_000_001, 0), (100, 50)])
 def test_playlist_size_and_shared_budget_are_bounded(monkeypatch, size, limit):
     response = Mock(url=BASE)
     response.read.return_value = b'x' * size
@@ -103,7 +103,7 @@ def test_playlist_size_and_shared_budget_are_bounded(monkeypatch, size, limit):
     monkeypatch.setattr('yt_dlp.YoutubeDL', Mock(return_value=client))
     with pytest.raises((mod.PartialDownloadUnavailable, mod.DownloadBudgetExceeded)):
         mod.expand_hls_format({'url': BASE, 'protocol': 'm3u8_native'}, {}, mod.ByteBudget(limit), 12)
-    response.read.assert_called_once_with(4_000_001)
+    response.read.assert_called_once_with(16_000_001)
     response.close.assert_called_once()
 
 

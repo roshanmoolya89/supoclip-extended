@@ -628,7 +628,7 @@ async def _download_editor_source(service, task_id: str, task: dict, ranges: lis
     return await run_stream_download(
         download_stream_sections, source_url,
         [{"start_time": start, "end_time": end} for start, end in ranges],
-        task.get("source_duration_seconds"), task_id,
+        task.get("batch_source_duration_seconds") or task.get("source_duration_seconds"), task_id,
     )
 
 
@@ -783,6 +783,10 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 await run_in_thread(storage.local_path, cache["video_path"]) if cache and cache.get("video_path") else None
             )
             source_settings = await service._load_task_source_settings(task_id)
+            part_transcript = None
+            if task.get("batch_id"):
+                checkpoint = await service.checkpoint_repo.get_by_task_id(db, task_id)
+                part_transcript = checkpoint.get("transcript_data")
             caption_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
             caption_settings = load_clip_caption_settings(caption_path) or {}
             from ..clip_source_map import load_clip_broll
@@ -846,8 +850,12 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             if (directory / "layout.mp4").exists():
                 metadata["hasLayout"] = True
                 metadata.update(json.loads((directory / "layout.json").read_text()))
-            transcript = load_cached_transcript_data(source)
-            timed = get_words_for_keep_ranges(transcript, local_ranges, source_offsets) if transcript else []
+            transcript = part_transcript or load_cached_transcript_data(source)
+            word_ranges = local_ranges
+            if part_transcript:
+                offset = task["part_start_seconds"]
+                word_ranges = [(start - offset, end - offset) for start, end in ranges]
+            timed = get_words_for_keep_ranges(transcript, word_ranges, source_offsets) if transcript else []
             words = _caption_words_with_timings(
                 caption_tokens(clip.get("text") or "", timed), timed, metadata["duration"]
             )

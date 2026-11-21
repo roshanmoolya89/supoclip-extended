@@ -29,11 +29,11 @@ OUTCOME_UNKNOWN_MESSAGE = "Upload outcome unknown; check your account before ret
 # messages (requests puts the full request URL into connection errors).
 _SECRET_PARAM_RE = re.compile(
     r"(?i)\b(access_token|refresh_token|id_token|client_secret|code_verifier|code"
-    r"|upload_token|upload_id|token|x-amz-signature|x-amz-credential|x-amz-security-token)"
+    r"|upload_token|upload_id|token|fb_exchange_token|x-amz-signature|x-amz-credential|x-amz-security-token)"
     r"=[^&\s\"'<>]+"
 )
 _SECRET_FIELD_RE = re.compile(
-    r"(?i)([\"'](?:access_token|refresh_token|id_token|client_secret|code)[\"']\s*:\s*[\"'])"
+    r"(?i)([\"'](?:access_token|refresh_token|id_token|client_secret|code|fb_exchange_token)[\"']\s*:\s*[\"'])"
     r"[^\"']+"
 )
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")

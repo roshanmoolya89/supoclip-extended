@@ -63,6 +63,7 @@
   "hashtags": "Hashtags",
   "hashtagsPlaceholder": "podcast, clips, shorts",
   "visibilityLabel": "Visibility",
+  "instagramVisibilityHint": "Follows Instagram account visibility",
   "tiktokPrivate": "TikTok checks which visibility options your connected account allows.",
   "scheduleLater": "Schedule for later",
   "scheduleHint": "Publish at a specific time.",
@@ -153,5 +154,12 @@
   "copiedPost": "Caption and hashtags copied to clipboard",
   "copiedHashtags": "Hashtags copied to clipboard",
   "noCaptionsYet": "No social captions generated yet for this clip.",
-  "captionSuccess": "Captions generated successfully."
+  "captionSuccess": "Captions generated successfully.",
+  "staggerMode": "Stagger mode",
+  "staggerPerAccount": "Per account",
+  "staggerGlobal": "Global sequence",
+  "staggerPerAccountDesc": "Each account starts at the base time and spaces out subsequent clips",
+  "staggerGlobalDesc": "Spaces all posts sequentially across all accounts",
+  "conflictPrevention": "Prevent conflicts",
+  "conflictAutoResolved": "Automatically pushes posts forward if another post is already scheduled"
 }

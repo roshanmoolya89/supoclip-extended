@@ -5,6 +5,8 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from pathlib import Path
+from html import unescape
+from types import SimpleNamespace
 import assemblyai as aai
 from ..config import get_config
 import httpx
@@ -245,7 +247,29 @@ def _whisper_result_to_transcript_data(whisper_result: Dict[str, Any]) -> Dict[s
     }
 
 
-def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
+def _youtube_caption_range(vtt: str, start: int, end: float) -> str:
+    from .timeline import seconds_to_mmss
+    from ..youtube_source import parse_clock
+
+    cues = []
+    for block in re.split(r"\n\s*\n", vtt):
+        cue = re.search(r"^(\S+) --> (\S+).*\n([\s\S]+)", block, flags=re.MULTILINE)
+        if not cue:
+            continue
+        a, b = parse_clock(cue[1]), parse_clock(cue[2])
+        # WebVTT does not always expose word timestamps. Keep only cues
+        # contained by the selected range so out-of-range text cannot leak in.
+        if a is None or b is None or not start <= a < b <= end:
+            continue
+        content = " ".join(unescape(re.sub(r"<[^>]+>", "", cue[3])).split())
+        if content:
+            cues.append(f"[{seconds_to_mmss(a - start)} - {seconds_to_mmss(b - start)}] {content}")
+    return "\n".join(cues)
+
+
+def transcribe_with_youtube_captions(
+    video_url: str, *, source_range: tuple[int, float] | None = None, work_dir: Path | None = None,
+) -> Optional[str]:
     """Extract a plain-text transcript from a YouTube video's captions via yt-dlp.
 
     Only valid for YouTube-sourced videos. Returns plain text without word-level
@@ -266,7 +290,7 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
         logger.error("Could not extract YouTube video ID from URL: %s", video_url)
         return None
 
-    temp_dir = Path(get_config().temp_dir)
+    temp_dir = work_dir or Path(get_config().temp_dir)
     temp_dir.mkdir(parents=True, exist_ok=True)
     subs_path = temp_dir / f"{video_id}.en.vtt"
 
@@ -286,6 +310,8 @@ def transcribe_with_youtube_captions(video_url: str) -> Optional[str]:
 
         if subs_path.exists():
             text = subs_path.read_text(encoding="utf-8")
+            if source_range is not None:
+                return _youtube_caption_range(text, *source_range) or None
             lines = []
             for line in text.splitlines():
                 stripped = line.strip()
@@ -637,6 +663,7 @@ def format_transcript_for_analysis(transcript) -> List[str]:
             )
         return formatted_lines
 
+
     utterances = getattr(transcript, "utterances", None) or []
     if utterances:
         formatted_lines = []
@@ -673,6 +700,21 @@ def format_transcript_for_analysis(transcript) -> List[str]:
 
     logger.info(f"Processing {len(words)} words with precise timing")
     return _format_words_for_analysis(words)
+
+
+def format_timed_words(words: list[dict]) -> str:
+    """Build compact, timestamped analysis lines from saved word data."""
+    lines = []
+    group = []
+    for raw in words:
+        word = SimpleNamespace(text=raw["text"], start=raw["start"], end=raw["end"], speaker=raw.get("speaker"))
+        if group and (group[-1].speaker != word.speaker or word.start - group[-1].end > 2500):
+            lines.extend(_format_words_for_analysis(group, group[0].speaker))
+            group = []
+        group.append(word)
+    if group:
+        lines.extend(_format_words_for_analysis(group, group[0].speaker))
+    return "\n".join(lines)
 
 
 def format_ms_to_timestamp(ms: int) -> str:

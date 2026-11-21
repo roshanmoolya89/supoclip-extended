@@ -123,6 +123,8 @@ export function MatrixReviewDialog({
   const [schedule, setSchedule] = useState(false);
   const [scheduledFor, setScheduledFor] = useState("");
   const [staggerMinutes, setStaggerMinutes] = useState(5);
+  const [staggerMode, setStaggerMode] = useState<"per_account" | "global">("per_account");
+  const [preventConflicts, setPreventConflicts] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null);
   const [submissions, setSubmissions] = useState<
@@ -334,6 +336,9 @@ export function MatrixReviewDialog({
         body: JSON.stringify({
           task_id: taskId,
           stagger_seconds: schedule ? staggerMinutes * 60 : 0,
+          stagger_mode: staggerMode,
+          prevent_conflicts: preventConflicts,
+          auto_resolve_conflicts: true,
           posts: postsPayload,
         }),
       });
@@ -646,7 +651,7 @@ export function MatrixReviewDialog({
             </div>
 
             {schedule && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <Input
                   type="datetime-local"
                   value={scheduledFor}
@@ -671,6 +676,39 @@ export function MatrixReviewDialog({
                       <SelectItem value="15">15m</SelectItem>
                     </SelectContent>
                   </Select>
+                </div>
+                {selectedAccountIds.length > 1 && (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>{t("staggerMode")}:</span>
+                    <Select
+                      value={staggerMode}
+                      disabled={isSubmitting}
+                      onValueChange={(v) => setStaggerMode(v as "per_account" | "global")}
+                    >
+                      <SelectTrigger className="h-8 text-xs w-28">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="per_account">{t("staggerPerAccount")}</SelectItem>
+                        <SelectItem value="global">{t("staggerGlobal")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <Checkbox
+                    id="matrix-conflict-prevention"
+                    checked={preventConflicts}
+                    onCheckedChange={(checked) => setPreventConflicts(Boolean(checked))}
+                    disabled={isSubmitting}
+                  />
+                  <Label
+                    htmlFor="matrix-conflict-prevention"
+                    className="text-xs text-muted-foreground cursor-pointer"
+                    title={t("conflictAutoResolved")}
+                  >
+                    {t("conflictPrevention")}
+                  </Label>
                 </div>
               </div>
             )}

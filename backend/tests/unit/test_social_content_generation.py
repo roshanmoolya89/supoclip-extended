@@ -677,3 +677,40 @@ async def test_generate_for_clip_records_tokens():
         assert saved_plan["stats"]["stages"]["social_captions"]["output_tokens"] == 80
 
 
+@pytest.mark.asyncio
+async def test_generate_for_clip_with_null_campaign_uses_standard_social_without_mutating_task():
+    db = AsyncMock()
+    clip = {"id": "c1", "task_id": "t1", "title": "Clip", "text": "Transcript", "start": 0, "end": 10}
+
+    captured_campaign = {}
+
+    async def fake_gen(clip_input, rules, provider, tokens, *, stats=None):
+        captured_campaign["rules"] = rules
+        return GeneratedPostCopy(title="Standard Title", caption="Standard Caption", hashtags=[])
+
+    service = SocialContentGenerationService(db, generator=fake_gen)
+    task = {
+        "id": "t1",
+        "user_id": "u1",
+        "campaign_id": None,
+        "creator_mentions_status": "completed",
+    }
+    default_camp = {"id": "camp-default", "name": "Default Campaign", "platforms": ["youtube"], "rules": {"tone": "promotional"}}
+
+    with (
+        patch("src.repositories.task_repository.TaskRepository.get_task_by_id", new_callable=AsyncMock, return_value=task),
+        patch("src.repositories.campaign_repository.CampaignRepository.get_default_campaign", new_callable=AsyncMock, return_value=default_camp) as mock_get_default,
+        patch("src.repositories.task_repository.TaskRepository.set_task_campaign", new_callable=AsyncMock) as mock_set_campaign,
+        patch("src.repositories.clip_repository.ClipRepository.get_clip_by_id", new_callable=AsyncMock, return_value=clip),
+        patch("src.repositories.campaign_repository.CampaignRepository.upsert_clip_content", new_callable=AsyncMock, return_value={"id": "ok"}),
+        patch("src.repositories.task_repository.TaskRepository.save_workflow_plan", new_callable=AsyncMock),
+    ):
+        result = await service.generate_for_clip("u1", task_id="t1", clip_id="c1", provider="youtube")
+        assert result["id"] == "ok"
+        # Task was not mutated with the default campaign
+        mock_set_campaign.assert_not_called()
+        mock_get_default.assert_not_called()
+        # Rules used are Standard Social tone
+        assert captured_campaign["rules"]["tone"] == "engaging and crisp"
+
+

@@ -17,7 +17,8 @@ class SourceRepository:
 
     @staticmethod
     async def create_source(
-        db: AsyncSession, source_type: str, title: str, url: Optional[str] = None
+        db: AsyncSession, source_type: str, title: str, url: Optional[str] = None,
+        *, commit: bool = True,
     ) -> str:
         """Create a new source record and return its ID."""
         source_id = str(uuid4())
@@ -38,8 +39,11 @@ class SourceRepository:
                 },
             )
             source_id = result.scalar()
-            await db.commit()
+            if commit:
+                await db.commit()
         except Exception:
+            if not commit:
+                raise
             await db.rollback()
             result = await db.execute(
                 text(

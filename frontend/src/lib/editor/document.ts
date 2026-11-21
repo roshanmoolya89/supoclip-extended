@@ -16,7 +16,8 @@ export interface CaptionStyle {
     | "TikTokSans-Regular"
     | "TikTokSans-Bold"
     | "Poppins-ExtraBold"
-    | "THEBOLDFONT";
+    | "THEBOLDFONT"
+    | "Montserrat-Variable-wght";
   size: number;
   color: string;
   accent: string;

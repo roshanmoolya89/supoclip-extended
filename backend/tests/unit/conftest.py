@@ -5,6 +5,15 @@ from unittest.mock import AsyncMock
 
 
 @pytest.fixture
+def uncached_source_preflight(monkeypatch):
+    """Provider tests use fresh mocked metadata without writing to Redis."""
+    cache = AsyncMock()
+    cache.__aenter__.return_value = cache
+    cache.get.return_value = None
+    monkeypatch.setattr("src.api.routes.tasks.redis.Redis", lambda **_kwargs: cache)
+
+
+@pytest.fixture
 def isolated_clip_edits(monkeypatch):
     """Keep service unit tests independent of the PostgreSQL edit boundary.
 

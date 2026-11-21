@@ -11,7 +11,7 @@ from src.services.video_service import VideoService
 
 
 @pytest.fixture
-def creation(monkeypatch):
+def creation(monkeypatch, uncached_source_preflight):
     billing = {"max_youtube_duration_seconds": 5400, "max_upload_duration_seconds": 5400}
     monkeypatch.setattr(tasks.BillingService, "assert_can_create_task", AsyncMock(return_value=billing))
     monkeypatch.setattr(tasks, "_get_user_id_from_headers", AsyncMock(return_value="user-1"))
@@ -88,6 +88,7 @@ async def test_rejected_task_sends_no_task_created(monkeypatch, creation):
 async def test_plan_boundary_and_longer_entitlement_are_accepted(monkeypatch, creation, limit, duration):
     request, service, queue, billing = creation
     billing["max_youtube_duration_seconds"] = limit
+    monkeypatch.setenv("MAX_SOURCE_PART_DURATION_SECONDS", str(limit))
     monkeypatch.setattr(tasks, "async_get_youtube_video_info", AsyncMock(return_value={"duration": duration, "title": "Verified title"}))
     result = await tasks.create_task(request, db=None)
     assert result["task_id"] == "task-1"

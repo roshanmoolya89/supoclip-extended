@@ -275,11 +275,11 @@ def _now() -> str:
 
 
 async def request_creator_mentions(db: AsyncSession, task_id: str, *, queue=None) -> bool:
-    """Queue extraction once for a finished task that has a campaign.
+    """Queue extraction once for every finished task.
 
-    Content is generated only for tasks with a campaign, so other tasks skip
-    the model call. A task attached to a campaign later is extracted when its
-    content is first generated (Phase 3). Returns whether a job was queued.
+    A task can be attached to a campaign after generation, so extraction
+    runs for every finished task rather than gating on an initial campaign.
+    Returns whether a job was queued.
     """
     from ..workers.job_queue import DuplicateJobError, JobQueue
 

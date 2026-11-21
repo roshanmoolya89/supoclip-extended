@@ -301,6 +301,11 @@ function SocialSettingsContent() {
                         {PROVIDER_LABELS[connection.provider]}
                       </Badge>
                       <ConnectionStatusBadge status={connection.status} />
+                      {Boolean(connection.metadata?.account_type) && (
+                        <Badge variant="secondary" className="capitalize text-xs">
+                          {String(connection.metadata?.account_type).toLowerCase().replace(/_/g, " ")}
+                        </Badge>
+                      )}
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <button
@@ -318,6 +323,9 @@ function SocialSettingsContent() {
                     </div>
                     {connection.status === "reauth_required" && connection.last_error && (
                       <p className="text-xs text-destructive mt-1">{connection.last_error}</p>
+                    )}
+                    {connection.provider === "instagram" && (
+                      <p className="text-xs text-muted-foreground mt-1">{t("page.instagramNote")}</p>
                     )}
                   </div>
                 </div>

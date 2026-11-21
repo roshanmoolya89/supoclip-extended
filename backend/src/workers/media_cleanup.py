@@ -65,6 +65,9 @@ async def reference_index(db, storage):
         UNION
         SELECT source_metadata->>'storage_reference' FROM tasks
         WHERE source_metadata->>'storage_reference' IS NOT NULL
+        UNION
+        SELECT original_reference FROM task_batches
+        WHERE original_reference IS NOT NULL
     """))
     storage_refs = _with_capped_companions(storage, {row.storage_reference for row in rows})
     return {
@@ -123,6 +126,7 @@ async def referenced(db, reference: str, storage: MediaStorage, *, prefix=False,
         SELECT EXISTS(SELECT 1 FROM generated_clips WHERE file_path = :path)
             OR EXISTS(SELECT 1 FROM sources s JOIN tasks t ON t.source_id = s.id WHERE s.url = :url)
             OR EXISTS(SELECT 1 FROM social_posts WHERE status = 'publishing' AND source_file_path = :path)
+            OR EXISTS(SELECT 1 FROM task_batches WHERE original_reference = :path)
             OR EXISTS(
                 SELECT 1 FROM media_upload_sessions
                 WHERE state = 'completed' AND (video_path = :url OR storage_reference = ANY(CAST(:candidates AS text[])))
@@ -217,7 +221,7 @@ def local_orphan_candidates(storage: MediaStorage):
             if path.is_file() and re.fullmatch(r"[A-Za-z0-9_-]{11}\.(?:mp4|webm|mkv|m4a|transcription\.mp3|assemblyai\.mp3|part)", path.name):
                 yield str(path), False
             # Reclaim interrupted staging directories, including legacy providers.
-            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-")):
+            elif path.is_dir() and path.name.startswith(("proxy-", "apify-", "rapidapi-", "oxy-", "videoscale-", "ytdl-", "source-part-")):
                 if max((modified(p) for p in entries(path)), default=0) < cutoff:
                     yield str(path), True
     editor = root / "editor"
@@ -231,10 +235,11 @@ def stored_orphan_candidates(storage: MediaStorage):
     """Old objects in the bucket, grouped by upload or render directory."""
     cutoff = time.time() - storage.config.media_orphan_grace_seconds
     if storage.enabled:
-        for page in storage.client.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket, Prefix=storage.key("transcripts") + "/"):
-            for obj in page.get("Contents", []):
-                if obj["LastModified"].timestamp() < cutoff:
-                    yield storage.reference(obj["Key"]), False
+        for namespace in ("transcripts", "source-batches"):
+            for page in storage.client.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket, Prefix=storage.key(namespace) + "/"):
+                for obj in page.get("Contents", []):
+                    if obj["LastModified"].timestamp() < cutoff:
+                        yield storage.reference(obj["Key"]), False
         for kind in ("sources", "clips"):
             groups = {}
             for page in storage.client.get_paginator("list_objects_v2").paginate(Bucket=storage.bucket, Prefix=storage.key(kind) + "/"):
@@ -281,6 +286,11 @@ def modified(path):
 async def cleanup_media(ctx):
     storage = MediaStorage()
     async with AsyncSessionLocal() as db:
+        await db.execute(text("""
+            DELETE FROM task_batches b WHERE b.created_at < now() - interval '1 day'
+                AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.batch_id = b.id)
+        """))
+        await db.commit()
         await drain_deletions(db, storage)
         await cleanup_upload_sessions(db, storage)
         from ..services.clip_export_service import expire_clip_exports

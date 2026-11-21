@@ -28,6 +28,7 @@ from ... import clip_archive
 from ...repositories.generation_allowance_guard import generation_allowance_guard, GenerationAllowanceBusy
 from ...repositories.task_run_guard import task_run_guard, TaskRunBusy
 from ...repositories.task_repository import TaskRepository
+from ...repositories import task_batch_repository
 from ...repositories.task_idempotency_repository import (
     TaskIdempotencyConflict,
     TaskIdempotencyReplay,
@@ -44,6 +45,7 @@ from ...social.base import SUPPORTED_PROVIDERS
 from ...services.social_content.platforms import is_valid_platform
 from ...media.upload_ingest import foreign_upload
 from ...repositories.upload_repository import get_stored_upload
+from ...repositories.media_repository import source_guard
 from ...services.billing_service import BillingService, BillingLimitExceeded
 from ...auth_headers import resolve_authenticated_user_id
 from ...analytics import capture_clip_export, capture_event, request_client, source_kind
@@ -58,9 +60,11 @@ from ...workers.progress import ProgressTracker
 from ...config import get_config
 from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url, has_verified_duration
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
+from ...source_parts import available_part_sizes, parse_source_selection, plan_source_parts
 from ...stream_source import (
     PREFLIGHT_DEADLINE_SECONDS as STREAM_PREFLIGHT_DEADLINE_SECONDS,
     StreamDurationUnavailableError,
+    StreamRecordingInProgressError,
     StreamSourceError,
     fetch_stream_info,
 )
@@ -204,6 +208,11 @@ async def _preflight_stream_source(url: str, source: str, duration_limit: int) -
         duration = metadata["duration"]
     except (StreamDurationUnavailableError, _DurationUnavailable):
         raise _duration_unavailable_error(source.title()) from None
+    except StreamRecordingInProgressError as exc:
+        raise HTTPException(status_code=422, detail={
+            "code": "VIDEO_RECORDING_IN_PROGRESS",
+            "message": f"{exc} No minutes were used.",
+        }) from None
     except StreamSourceError as exc:
         raise HTTPException(status_code=422, detail={"code": "VIDEO_UNAVAILABLE", "message": str(exc)}) from None
     except Exception:
@@ -222,7 +231,7 @@ def _stream_resolution_metadata(metadata: Dict[str, Any] | None) -> Dict[str, An
             key: metadata.get(key)
             for key in ("provider", "id", "title", "duration", "media_url")
         }
-        | {"resolved_at": time.time()}
+        | {"resolved_at": metadata.get("resolved_at", time.time())}
     }
 
 
@@ -265,6 +274,90 @@ async def _preflight_upload_source(url: str, user_id: str, duration_limit: int, 
             },
         )
     return duration
+
+
+def _source_processing_limits(config, billing: dict, source_type: str) -> tuple[int, int]:
+    upload = source_type == "video_url"
+    legacy_limit = billing["max_upload_duration_seconds" if upload else "max_youtube_duration_seconds"]
+    part_limit = config.max_source_part_duration_seconds
+    source_limit = config.max_source_video_duration_seconds
+    if billing.get("monetization_enabled") is not False:
+        part_limit = min(part_limit, legacy_limit)
+        source_limit = min(source_limit, legacy_limit)
+    return min(part_limit, source_limit), source_limit
+
+
+_SOURCE_PREFLIGHT_TTL_SECONDS = 120
+_SOURCE_PREFLIGHT_CACHE_TIMEOUT_SECONDS = 0.25
+_SOURCE_PREFLIGHT_METADATA = ("duration", "title", "uploader", "channel", "channelTitle", "provider", "id", "media_url")
+
+
+async def _probe_task_source(db, user_id: str, url: str, source_type: str, source_limit: int) -> tuple[float, dict]:
+    try:
+        if source_type == "video_url":
+            if await foreign_upload(db, url, user_id):
+                raise HTTPException(status_code=404, detail="Video file not found")
+            return await _preflight_upload_source(url, user_id, source_limit, db), {}
+        return await _probe_link_source(user_id, url, source_type, source_limit)
+    except HTTPException as exc:
+        if (
+            source_limit != get_config().max_source_video_duration_seconds
+            or not isinstance(exc.detail, dict)
+            or exc.detail.get("code") != "VIDEO_TOO_LONG"
+        ):
+            raise
+        raise HTTPException(status_code=422, detail={
+            **exc.detail,
+            "code": "SOURCE_DURATION_LIMIT",
+            "message": (
+                f"This recording is {exc.detail['duration_seconds'] / 60:.1f} minutes long. "
+                f"This server accepts original recordings up to {source_limit / 60:g} minutes, "
+                "including when you process one section. No minutes were used."
+            ),
+        }) from None
+
+
+async def _probe_link_source(user_id: str, url: str, source_type: str, source_limit: int) -> tuple[float, dict]:
+    config = get_config()
+    # Keep results bound to the authenticated user, exact link, and current
+    # duration policy. A changed link or limit needs a fresh provider probe.
+    digest = hashlib.sha256(json.dumps((user_id, source_type, url.strip(), source_limit)).encode()).hexdigest()
+    key = f"source-preflight:v2:{digest}"
+    async with redis.Redis(host=config.redis_host, port=config.redis_port, password=config.redis_password) as cache:
+        try:
+            cached = json.loads(await asyncio.wait_for(cache.get(key), _SOURCE_PREFLIGHT_CACHE_TIMEOUT_SECONDS) or "{}")
+        except (redis.RedisError, TimeoutError, ValueError):
+            cached = None
+        if isinstance(cached, dict) and has_verified_duration(cached) and cached["duration"] <= source_limit:
+            return float(cached["duration"]), cached
+
+        if source_type == "youtube":
+            metadata = await _preflight_youtube_source(url, source_limit)
+        else:
+            metadata = await _preflight_stream_source(url, source_type, source_limit)
+        metadata = {field: metadata[field] for field in _SOURCE_PREFLIGHT_METADATA if field in metadata}
+        metadata["resolved_at"] = time.time()
+        try:
+            await asyncio.wait_for(
+                cache.set(key, json.dumps(metadata), ex=_SOURCE_PREFLIGHT_TTL_SECONDS),
+                _SOURCE_PREFLIGHT_CACHE_TIMEOUT_SECONDS,
+            )
+        except (redis.RedisError, TimeoutError):
+            pass  # Task submission still works when the metadata cache is unavailable.
+        return float(metadata["duration"]), metadata
+
+
+def _source_processing_options(config, source_type: str, duration: float, part_limit: int, source_limit: int) -> dict:
+    capability = "download_then_trim" if source_type == "video_url" else "efficient"
+    seconds = math.ceil(duration)
+    sizes = available_part_sizes(part_limit)
+    return {
+        "source_type": source_type, "source_duration_seconds": seconds, "part_limit_seconds": part_limit,
+        "max_source_duration_seconds": source_limit, "part_size_options_seconds": sizes,
+        "range_download_capability": capability, "full_download_available": config.media_storage == "s3" or source_type == "video_url",
+        "requires_range": seconds > part_limit,
+        "estimated_part_counts": {size: math.ceil(seconds / size) for size in sizes},
+    }
 
 
 def _normalize_font_size(value: Any, default: int = 24) -> Optional[int]:
@@ -440,12 +533,32 @@ async def _require_task_owner(
 
 
 async def _resolve_task_campaign(
-    db: AsyncSession, user_id: str, requested: Any
+    db: Optional[AsyncSession],
+    user_id: str,
+    requested: Any = None,
+    has_campaign_field: bool = False,
 ) -> Optional[str]:
-    """Validate the requested campaign, or fall back to the user's default."""
-    if requested is None:
+    """Validate the requested campaign, or fall back to the user's default.
+
+    - If campaign_id is absent from request body (has_campaign_field=False):
+      fall back to the user's default campaign (or None).
+    - If campaign_id is explicitly null (has_campaign_field=True and requested is None):
+      explicit opt-out -> return None (do not apply default campaign).
+    - If campaign_id is a non-empty string:
+      validate that the campaign exists and belongs to the user, returning its id.
+    - Otherwise (empty string, whitespace, non-string):
+      raise 422 HTTP exception.
+    """
+    if db is None:
+        return requested.strip() if isinstance(requested, str) and requested.strip() else None
+
+    if not has_campaign_field:
         default = await CampaignService(db).get_default_campaign(user_id)
         return default["id"] if default else None
+
+    if requested is None:
+        return None
+
     if not isinstance(requested, str) or not requested.strip():
         raise HTTPException(status_code=422, detail="campaign_id must be a campaign id or null")
     try:
@@ -644,7 +757,11 @@ async def _replay_task(db, user_id: str, idempotency: tuple[str, str]) -> Dict[s
             status_code=409,
             detail={"code": "IDEMPOTENCY_KEY_REUSED", "message": str(exc)},
         ) from None
-    return None if row is None else _queued_upload_task(row.id, row.job_id)
+    if row is None:
+        return None
+    if isinstance(getattr(row, "batch_id", None), str):
+        return await task_batch_repository.get_batch(db, user_id, row.batch_id)
+    return _queued_upload_task(row.id, row.job_id)
 
 
 async def _bind_existing_task(db, user_id, idempotency, response):
@@ -668,7 +785,8 @@ async def create_task(request: Request, db: AsyncSession = Depends(get_db)):
     try:
         response = await _create_task(request, db, attempt)
     except HTTPException as exc:
-        await attempt.rejected(exc.status_code, exc.detail)
+        if not (isinstance(exc.detail, dict) and exc.detail.get("code") == "SOURCE_RANGE_REQUIRED"):
+            await attempt.rejected(exc.status_code, exc.detail)
         raise
     await attempt.accepted()
     return response
@@ -729,8 +847,25 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     user_id = await _get_user_id_from_headers(request, db)
     attempt.note_user(user_id)
     attempt.note_workflow(data.get("workflow"))
-    campaign_id = await _resolve_task_campaign(db, user_id, data.get("campaign_id"))
-    campaign = await CampaignService(db).get_campaign(user_id, campaign_id) if campaign_id else None
+
+    try:
+        source_type = VideoService.determine_source_type(raw_source["url"])
+    except ValueError as exc:
+        # Only rejected http(s) stream URLs are a 422 validation error.
+        # Local paths and other non-URL sources keep the historic 404.
+        if not str(raw_source["url"]).strip().lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if source_type == "youtube":
+        # Shorts, live, share and embed links all become watch?v=ID, so the
+        # stored source, downloads and caches see one form per video.
+        raw_source["url"] = canonical_youtube_url(raw_source["url"]) or raw_source["url"]
+
+    has_campaign = "campaign_id" in data
+    campaign_id = await _resolve_task_campaign(
+        db, user_id, data.get("campaign_id"), has_campaign_field=has_campaign
+    )
+    campaign = await CampaignService(db).get_campaign(user_id, campaign_id) if (campaign_id and db is not None) else None
     campaign_rules = (campaign.get("rules") or {}) if campaign else {}
     campaign_video_rules = campaign_rules.get("video_rules") or {}
     campaign_subtitle_rules = campaign_rules.get("subtitle_rules") or {}
@@ -780,11 +915,10 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     if not isinstance(add_subtitles, bool):
         add_subtitles = True
 
-    req_clip_length = data.get("clip_length")
-    if (not req_clip_length or req_clip_length == "auto") and campaign_video_rules.get("clip_length"):
-        clip_length_str = campaign_video_rules["clip_length"]
+    if "clip_length" not in data or data["clip_length"] == "auto":
+        clip_length_str = campaign_video_rules.get("clip_length") or "auto"
     else:
-        clip_length_str = req_clip_length or "auto"
+        clip_length_str = data["clip_length"]
     try:
         clip_length = validate_clip_length(clip_length_str)
     except ValueError as exc:
@@ -830,10 +964,19 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         # and instructions never leave the process.
         upload_options["workflow"] = workflow_spec.workflow
         upload_options["workflow_options"] = workflow_options
-    upload_request_key = _upload_request_key(request, raw_source["url"], upload_options)
+    source_selection = None
+    if "source_processing" in data:
+        try:
+            source_selection = parse_source_selection(data["source_processing"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        upload_options["source_processing"] = source_selection
+    upload_request_key = None if source_selection else _upload_request_key(request, raw_source["url"], upload_options)
     # A keyed request answers with the task the key made, however long ago
     # within retention. Unkeyed upload retries keep the short-window dedupe.
     idempotency = _task_idempotency(request, upload_options, raw_source.get("title"))
+    if source_selection and not idempotency:
+        raise HTTPException(status_code=422, detail="An Idempotency-Key is required to create a source batch.")
     if idempotency and db is not None:
         replay = await _replay_task(db, user_id, idempotency)
         if replay is not None:
@@ -850,7 +993,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     # before preflight and before any minute charge. Callers that unit-test
     # the route without a database skip the lookup.
     source_key = None
-    if db is not None:
+    if db is not None and not source_selection:
         source_key = await source_key_for_url(db, user_id, raw_source["url"].strip())
         if source_key:
             existing = await TaskRepository.find_active_source_task(db, user_id, source_key)
@@ -865,41 +1008,28 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         billing = await billing_service.assert_can_create_task(user_id)
 
         task_service = TaskService(db)
+        part_limit, source_limit = _source_processing_limits(runtime_config, billing, source_type)
+        duration_seconds, source_info = await _probe_task_source(db, user_id, raw_source["url"], source_type, source_limit)
+        default_title = {"youtube": "YouTube Video", "twitch": "Twitch Video", "kick": "Kick Video"}.get(source_type, "Uploaded Video")
+        source_title = raw_source.get("title") or source_info.get("title") or default_title
+        stream_metadata = source_info if source_type in {"twitch", "kick"} else None
+        youtube_metadata = source_info if source_type == "youtube" else None
+
+        parts = None
+        if source_selection or duration_seconds > part_limit:
+            options = _source_processing_options(runtime_config, source_type, duration_seconds, part_limit, source_limit)
+            if not source_selection:
+                raise HTTPException(status_code=422, detail={
+                    **options, "code": "SOURCE_RANGE_REQUIRED",
+                    "message": "Choose a section or process the full video in parts. No minutes were used.",
+                })
+            try:
+                parts = plan_source_parts(source_selection, duration_seconds, part_limit)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail={"code": "INVALID_SOURCE_RANGE", "message": str(exc)}) from None
 
         try:
-            source_type = task_service.video_service.determine_source_type(raw_source["url"])
-        except ValueError as exc:
-            # Only rejected http(s) stream URLs are a 422 validation error.
-            # Local paths and other non-URL sources keep the historic 404.
-            if not str(raw_source["url"]).strip().lower().startswith(("http://", "https://")):
-                raise
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if source_type == "youtube":
-            # Shorts, live, share and embed links all become watch?v=ID, so the
-            # stored source, downloads and caches see one form per video.
-            raw_source["url"] = canonical_youtube_url(raw_source["url"]) or raw_source["url"]
-        source_title = raw_source.get("title")
-        stream_metadata: Dict[str, Any] | None = None
-        youtube_metadata: Dict[str, Any] | None = None
-        if source_type == "youtube":
-            youtube_metadata = await _preflight_youtube_source(
-                raw_source["url"], billing["max_youtube_duration_seconds"]
-            )
-            source_title = source_title or youtube_metadata.get("title") or "YouTube Video"
-            duration_seconds = float(youtube_metadata["duration"])
-        elif source_type in {"twitch", "kick"}:
-            stream_metadata = await _preflight_stream_source(raw_source["url"], source_type, billing["max_youtube_duration_seconds"])
-            source_title = source_title or stream_metadata.get("title") or f"{source_type.title()} Video"
-            duration_seconds = float(stream_metadata["duration"])
-        else:
-            if await foreign_upload(db, raw_source["url"], user_id):
-                raise HTTPException(status_code=404, detail="Video file not found")
-            duration_seconds = await _preflight_upload_source(
-                raw_source["url"], user_id, billing["max_upload_duration_seconds"], db
-            )
-
-        try:
-            check_source_duration(workflow_spec, duration_seconds)
+            check_source_duration(workflow_spec, min(part.duration for part in parts) if parts else duration_seconds)
         except WorkflowRequestError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
 
@@ -912,7 +1042,48 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                 replay = await _replay_task(db, user_id, idempotency)
                 if replay is not None:
                     return replay
-            await billing_service.assert_can_create_task(user_id, duration_seconds)
+            await billing_service.assert_can_create_task(user_id, sum(part.duration for part in parts) if parts else duration_seconds)
+            if parts:
+                metadata = _merge_task_source_metadata(
+                    {
+                        "clip_length": clip_length,
+                        **_stream_resolution_metadata(stream_metadata),
+                        "campaign_creator": _misfitz_creator_slug(youtube_metadata) if youtube_metadata and campaign_style == "misfitz"
+                        else campaign_video_rules.get("creator_overlay") or "generic",
+                    },
+                    source_url=raw_source["url"], source_type=source_type, output_format=output_format,
+                    add_subtitles=add_subtitles, cleanup_settings=cleanup_settings,
+                )
+                try:
+                    async with source_guard(db, raw_source["url"]):
+                        batch_id = await task_batch_repository.create_batch(
+                            db, user_id=user_id, url=raw_source["url"], source_type=source_type, title=source_title,
+                            duration=math.ceil(duration_seconds), source_limit=source_limit, selection=source_selection,
+                            parts=parts, task_options={
+                                "font_family": font_family, "font_size": font_size, "font_color": font_color,
+                                "caption_template": caption_template, "include_broll": include_broll,
+                                "processing_mode": processing_mode, "workflow": workflow_spec.workflow,
+                                "workflow_options": workflow_options, "campaign_id": campaign_id,
+                            }, source_metadata=metadata, charge_minutes=runtime_config.monetization_enabled,
+                            idempotency=idempotency,
+                            shared_highlights=(
+                                source_type == "youtube" and workflow_spec.workflow == "highlights"
+                                and source_selection["mode"] == "split_full_source" and len(parts) > 1
+                                and runtime_config.youtube_shared_batch_transcript
+                            ),
+                        )
+                except TaskIdempotencyReplay:
+                    replay = await _replay_task(db, user_id, idempotency)
+                    if replay is None:
+                        raise
+                    return replay
+                queue_adapter = getattr(request.app.state, "queue_adapter", JobQueue)
+                await task_batch_repository.dispatch_batch_parts(db, queue_adapter, batch_id=batch_id)
+                capture_event("task_batch_created", user_id, {
+                    "batch_id": batch_id, "source_kind": source_type,
+                    "part_count": len(parts), "source_duration_seconds": math.ceil(duration_seconds),
+                })
+                return await task_batch_repository.get_batch(db, user_id, batch_id)
             async with source_admission_lock(db, user_id, source_key):
                 if source_key:
                     existing = await TaskRepository.find_active_source_task(
@@ -1065,6 +1236,67 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     except Exception as e:
         logger.error(f"Error creating task: {e}")
         raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
+
+
+@router.post("/source-preflight")
+async def preflight_task_source(request: Request, db: AsyncSession = Depends(get_db)):
+    user_id = await _get_user_id_from_headers(request, db)
+    data = await _read_json_object(request)
+    url = data.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise HTTPException(status_code=400, detail="Source URL is required")
+    url = url.strip()
+    try:
+        source_type = VideoService.determine_source_type(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    config = get_config()
+    billing = await BillingService(db).get_usage_summary(user_id)
+    part_limit, source_limit = _source_processing_limits(config, billing, source_type)
+    duration, _ = await _probe_task_source(db, user_id, url, source_type, source_limit)
+    return _source_processing_options(config, source_type, duration, part_limit, source_limit)
+
+
+@router.get("/batches/{batch_id}")
+async def get_task_batch(batch_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    user_id = await _get_user_id_from_headers(request, db)
+    batch = await task_batch_repository.get_batch(db, user_id, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return batch
+
+
+@router.post("/batches/{batch_id}/cancel")
+async def cancel_task_batch(batch_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    user_id = await _get_user_id_from_headers(request, db)
+    if not await task_batch_repository.get_batch(db, user_id, batch_id):
+        raise HTTPException(status_code=404, detail="Batch not found")
+    async with task_batch_repository.batch_mutation_guard(db, batch_id):
+        ids = await task_batch_repository.cancel_batch(db, user_id, batch_id)
+    if ids:
+        config = get_config()
+        async with redis.Redis(host=config.redis_host, port=config.redis_port, password=config.redis_password) as client:
+            try:
+                async with client.pipeline() as signals:
+                    for task_id in ids:
+                        signals.setex(f"task_cancel:{task_id}", 3600, "1")
+                    await signals.execute()
+            except redis.RedisError:
+                logger.warning("Batch %s cancelled in PostgreSQL; Redis signalling unavailable", batch_id)
+    return await task_batch_repository.get_batch(db, user_id, batch_id)
+
+
+@router.post("/batches/{batch_id}/retry")
+async def retry_task_batch_part(batch_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    user_id = await _get_user_id_from_headers(request, db)
+    batch = await task_batch_repository.get_batch(db, user_id, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    data = await _read_json_object(request)
+    for part in batch["parts"]:
+        if part["task_id"] and part["task_id"] == data.get("task_id") and part["status"] == "error":
+            return await resume_task(part["task_id"], request, db)
+    raise HTTPException(status_code=422, detail="Choose a failed part of this batch.")
 
 
 @router.get("/billing/summary")
@@ -1599,8 +1831,6 @@ async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id:
                 break
     if campaign_id:
         campaign = await CampaignRepository.get_campaign(db, user_id, campaign_id)
-    if not campaign:
-        campaign = await CampaignRepository.get_default_campaign(db, user_id)
 
     # Release the DB connection before storage lookups and the long stream
     await db.close()
@@ -2166,8 +2396,13 @@ async def resume_task(
         task_service = TaskService(db)
         task = await _require_task_owner(request, task_service, db, task_id)
 
-        async with task_run_guard(db, task_id):
+        batch_id = task.get("batch_id")
+        async with task_run_guard(db, task_id), task_batch_repository.batch_mutation_guard(db, batch_id):
             task = await task_service.task_repo.get_task_by_id(db, task_id)
+            if batch_id:
+                batch = await task_batch_repository.get_batch_source(db, batch_id)
+                if not batch or batch["cancelled_at"]:
+                    raise HTTPException(status_code=409, detail="This batch was cancelled.")
             if task.get("status") == "queued":
                 return {"message": "Task already queued"}
             if task.get("status") not in ["cancelled", "error"]:
@@ -2227,6 +2462,12 @@ async def resume_task(
                         await redis_client.delete(f"task_cancel:{task_id}")
                     finally:
                         await redis_client.aclose()
+
+                    if batch_id:
+                        job_id = await task_batch_repository.queue_part_retry(db, task_id)
+                        queue = getattr(request.app.state, "queue_adapter", JobQueue)
+                        await task_batch_repository.dispatch_batch_parts(db, queue, batch_id=batch_id)
+                        return {"message": "Part retry queued", "job_id": job_id}
 
                     await task_service.task_repo.update_task_status(
                         db,

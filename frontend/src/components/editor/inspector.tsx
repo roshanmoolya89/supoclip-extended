@@ -241,6 +241,7 @@ export function Inspector({
                       Poppins Extra Bold
                     </SelectItem>
                     <SelectItem value="THEBOLDFONT">The Bold Font</SelectItem>
+                    <SelectItem value="Montserrat-Variable-wght">Montserrat</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>

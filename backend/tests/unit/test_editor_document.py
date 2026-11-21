@@ -259,6 +259,20 @@ def test_captions_disabled_write_a_valid_empty_script(tmp_path):
     assert "[Events]" in path.read_text()
 
 
+def test_captions_montserrat_variable_wght_writes_ass(tmp_path):
+    doc = document(
+        captions={
+            "font": "Montserrat-Variable-wght",
+            "template": "misfitz_campaign",
+        }
+    )
+    assert doc.captions.font == "Montserrat-Variable-wght"
+    path = tmp_path / "captions.ass"
+    write_ass(path, doc, 1080, 1920)
+    ass_content = path.read_text()
+    assert "Montserrat Thin" in ass_content
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg required")
 @pytest.mark.parametrize("audio", [True, False])
 def test_real_render_preserves_cuts_dimensions_and_audio(tmp_path, audio):

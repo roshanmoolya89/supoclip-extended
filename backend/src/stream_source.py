@@ -38,6 +38,7 @@ from .stream_transfer import (
     check_transfer, extend_transfer_overall, local_work, transfer_scope,
 )
 from .config import get_config
+from .source_parts import SOURCE_DURATION_TOLERANCE
 from .youtube_proxy import normalize_country, render_proxy_url, sticky_session_id
 from .youtube_source import CachedPiece, assemble_timeline, merge_ranges, ranges_from_segments
 
@@ -134,6 +135,10 @@ class StreamDurationUnavailableError(StreamSourceError):
     """
 
 
+class StreamRecordingInProgressError(StreamSourceError):
+    """The provider reports that the recording is still growing."""
+
+
 class _NoDuration(RuntimeError):
     pass
 
@@ -153,6 +158,7 @@ class _Operation:
     local_media: Optional[Path] = None
     touched: float = field(default_factory=time.monotonic)
     budget: Optional[TransferBudget] = None
+    sections_only: bool = False
 
 
 _operations: dict[tuple[str, str], _Operation] = {}
@@ -261,6 +267,10 @@ def _reject_unavailable(info: dict) -> None:
         raise StreamSourceError(PRIVATE_VOD_MESSAGE)
     if availability in _REGION_AVAILABILITY:
         raise StreamSourceError(REGION_VOD_MESSAGE)
+    if info.get("is_live") is True or info.get("live_status") == "is_live":
+        raise StreamRecordingInProgressError(
+            "This recording is still in progress. Try this link again once the stream ends."
+        )
 
 
 def transfer_budget_seconds(duration: Optional[float], *, ranges=None, audio: bool = False) -> float:
@@ -649,7 +659,7 @@ def _parse_media_playlist(text: str, base_url: str) -> list[_HlsSegment]:
     return segments
 
 
-def _segment_spans(segments: list[_HlsSegment], ranges) -> list[tuple[int, int]]:
+def _segment_spans(segments: list[_HlsSegment], ranges, *, split_discontinuities=False) -> list[tuple[int, int]]:
     """Inclusive segment index spans covering every range, merged when they touch."""
     spans: list[tuple[int, int]] = []
     for start, end in sorted(ranges):
@@ -661,10 +671,17 @@ def _segment_spans(segments: list[_HlsSegment], ranges) -> list[tuple[int, int]]
             spans[-1] = (spans[-1][0], max(spans[-1][1], last))
         else:
             spans.append((first, last))
+    separate = []
     for first, last in spans:
-        if any(segments[i].discontinuity or segments[i].init != segments[first].init for i in range(first + 1, last + 1)):
-            raise _NoHlsSections("a section crosses a discontinuity")
-    return spans
+        for index in range(first + 1, last + 1):
+            if not (segments[index].discontinuity or segments[index].init != segments[first].init):
+                continue
+            if not split_discontinuities:
+                raise _NoHlsSections("a section crosses a discontinuity")
+            separate.append((first, index - 1))
+            first = index
+        separate.append((first, last))
+    return separate
 
 
 def _read_url(ydl, url: str, headers: dict, destination: Optional[Path] = None) -> tuple[bytes, str]:
@@ -728,7 +745,7 @@ def _normalize_span(source: Path, dest: Path) -> None:
         raise RuntimeError("could not remux a downloaded section")
 
 
-def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, ranges, *, session: str) -> tuple[list[tuple[CachedPiece, float, float]], float]:
+def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, ranges, *, session: str, sections_only=False) -> tuple[list[tuple[CachedPiece, float, float]], float]:
     """Download only the HLS fragments under ``ranges``.
 
     ``source`` is extracted platform metadata or a playlist URL (Apify media).
@@ -742,7 +759,15 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
     if isinstance(source, dict) and not source.get("formats") and not source.get("url"):
         raise _NoHlsSections("no formats to choose from")
     work_dir.mkdir(parents=True, exist_ok=True)
-    with bounded_client(_ydl_options(provider, work_dir / "unused.%(ext)s", session=session, media=True)) as ydl:
+    options = _ydl_options(provider, work_dir / "unused.%(ext)s", session=session, media=True)
+    transfer = active_transfer()
+    if sections_only and transfer:
+        seconds = max(1, sum(end - start for start, end in ranges))
+        # Leave headroom for segment boundaries, variable bitrate and retries.
+        kbps = max(1, int((transfer.budget.limit - transfer.budget.total) * 0.8 * 8 / (seconds * 1000)))
+        height = get_config().youtube_max_height
+        options["format"] = f"best[protocol^=m3u8][height<={height}][tbr<={kbps}]/worst[protocol^=m3u8]"
+    with bounded_client(options) as ydl:
         try:
             info = (
                 copy.deepcopy(source) if isinstance(source, dict)
@@ -762,7 +787,7 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
         segments = _parse_media_playlist(body.decode("utf-8", "replace"), playlist_url)
         total = segments[-1].end
         ranges = _clamp_to_playlist(ranges, total)
-        spans = _segment_spans(segments, ranges)
+        spans = _segment_spans(segments, ranges, split_discontinuities=sections_only)
         jobs = []
         for number, (first, last) in enumerate(spans):
             for index in range(first, last + 1):
@@ -822,10 +847,14 @@ def _hls_section_pieces(source: dict | str, provider: str, work_dir: Path, range
             pieces.append(CachedPiece(start, end, span_path))
     slices = []
     for a, b in ranges:
-        piece = next((p for p in pieces if p.start <= a + 1e-6 and b <= p.end + 1e-6), None)
-        if piece is None:  # pragma: no cover - spans are built from these ranges
+        for piece in pieces:
+            start = max(a, piece.start)
+            end = min(b, piece.end)
+            if end > start:
+                slices.append((piece, start, end))
+                a = end
+        if b - a > 1e-6:  # pragma: no cover - spans are built from these ranges
             raise RuntimeError(f"no downloaded section covers {a:.1f}-{b:.1f}s")
-        slices.append((piece, a, b))
     return slices, total
 
 
@@ -853,6 +882,8 @@ def _ytdlp_media(url, provider, state: _Operation, attempt_dir, call_dir, templa
                 state.expected_duration = duration
             # Enforce the plan cap before any media is downloaded.
             _check_cap(duration or state.expected_duration, max_duration)
+            if state.sections_only and duration and state.expected_duration and abs(duration - state.expected_duration) > SOURCE_DURATION_TOLERANCE:
+                raise StreamSourceError("The source duration changed. Check the video and submit it again.")
             wanted = _clamp_ranges(ranges, duration or state.expected_duration)
             allowance = _overall_allowance(duration or state.expected_duration, wanted, audio)
             extend_transfer_overall(allowance)
@@ -866,14 +897,21 @@ def _ytdlp_media(url, provider, state: _Operation, attempt_dir, call_dir, templa
                 # VOD whole takes longer than the transfer allows and can exceed
                 # the byte budget (a 1-hour 1080p60 Twitch VOD is ~3.3 GB).
                 try:
-                    slices, _total = _hls_section_pieces(info, provider, attempt_dir / "hls", wanted, session=session)
+                    slices, total = _hls_section_pieces(
+                        info, provider, attempt_dir / "hls", wanted, session=session,
+                        **({"sections_only": True} if state.sections_only else {}),
+                    )
                 except _NoHlsSections as exc:
+                    if state.sections_only:
+                        raise ProviderSkipped("the provider has no seekable HLS sections") from exc
                     _log_stream(
                         logging.INFO, "whole_file", provider=provider, source=source, kind=kind,
                         host=host, exc=exc, attempt=attempt + 1, fallback="local_cut",
                     )
                     shutil.rmtree(attempt_dir / "hls", ignore_errors=True)
                 else:
+                    if state.sections_only and state.expected_duration and abs(total - state.expected_duration) > SOURCE_DURATION_TOLERANCE:
+                        raise StreamSourceError("The source duration changed. Check the video and submit it again.")
                     return _assemble(slices, call_dir)
             full_template = attempt_dir / "source.%(ext)s"
             _download_info(info, provider, full_template, audio=audio, ranges=None, session=session, watch=watch)
@@ -1073,6 +1111,8 @@ def _from_local(source: Path, call_dir: Path, *, audio: bool, ranges) -> Path:
 
 
 def _actor_media(url, provider, state: _Operation, op_dir, call_dir, attempt_dir, template, *, audio, ranges, max_duration, session):
+    if state.sections_only and provider == "apify_kick_mp4":
+        raise ProviderSkipped("the provider can only download the whole recording")
     info = state.actor_results.get(provider)
     if info is None:
         if provider in state.actors_run:
@@ -1091,12 +1131,16 @@ def _actor_media(url, provider, state: _Operation, op_dir, call_dir, attempt_dir
     actual = reported or state.expected_duration
     if not _close(actual, reported) or not _close(actual, state.expected_duration):
         raise RuntimeError("stream duration does not match the requested video")
+    if state.sections_only and actual and state.expected_duration and abs(actual - state.expected_duration) > SOURCE_DURATION_TOLERANCE:
+        raise StreamSourceError("The source duration changed. Check the video and submit it again.")
     _check_cap(actual, max_duration)
     wanted = _clamp_ranges(ranges, actual or reported or state.expected_duration)
     if ranges:
         slices = _actor_hls_sections(media, state, attempt_dir, wanted, actual, session=session)
         if slices is not None:
             return _assemble(slices, call_dir)
+        if state.sections_only:
+            raise ProviderSkipped("the provider has no seekable HLS sections")
     # Actor media URLs are fetched directly first; the proxy only if that fails.
     try:
         _download_url(media, "direct", attempt_dir / "source.%(ext)s", audio=audio, ranges=None, session=session)
@@ -1132,7 +1176,10 @@ def _actor_hls_sections(media: str, state: _Operation, attempt_dir: Path, wanted
     for network in ("direct", "proxy"):
         shutil.rmtree(work_dir, ignore_errors=True)
         try:
-            slices, total = _hls_section_pieces(media, network, work_dir, wanted, session=session)
+            slices, total = _hls_section_pieces(
+                media, network, work_dir, wanted, session=session,
+                **({"sections_only": True} if state.sections_only else {}),
+            )
         except _NoHlsSections as exc:
             logger.info("Stream actor media downloading the whole file: %s", exc)
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -1144,7 +1191,7 @@ def _actor_hls_sections(media: str, state: _Operation, attempt_dir: Path, wanted
                 state.budget.check()
             errors.append(f"{network}: {_redact(exc)}")
             continue
-        if not _close(total, actual):
+        if not _close(total, actual) or (state.sections_only and actual and abs(total - actual) > SOURCE_DURATION_TOLERANCE):
             raise RuntimeError("stream duration does not match the requested video")
         return slices
     raise RuntimeError("; ".join(errors) or "actor media could not be fetched")
@@ -1341,11 +1388,12 @@ def _try_providers(url, source, kind, providers, state: _Operation, op_dir, call
     raise StreamSourceError(public)
 
 
-def _download(url: str, *, audio=False, ranges=None, expected_duration=None, max_duration=None, task_id=None, operation=None) -> Path:
+def _download(url: str, *, audio=False, ranges=None, expected_duration=None, max_duration=None, task_id=None, operation=None, sections_only=False) -> Path:
     # Persist the allowance across audio, sections, full fallback and repeated calls.
     task_key = task_id or f"unscoped-{uuid.uuid4().hex}"
     op_key = operation or f"edit-{uuid.uuid4().hex[:12]}"
     state = _operation(_safe_component(task_key), _safe_component(op_key))
+    state.sections_only = sections_only
     if state.budget is None:
         state.budget = TransferBudget(get_config().youtube_download_max_bytes)
     source, kind, _source_id = detect_stream_source(url)
@@ -1383,6 +1431,13 @@ def download_stream_sections(url, segments, duration=None, task_id=None, *, max_
     if not ranges:
         raise StreamSourceError("No valid video sections were selected")
     return _download(url, ranges=ranges, expected_duration=duration, max_duration=max_duration, task_id=task_id, operation=operation)
+
+
+def download_stream_part(url, start, end, duration, task_id, *, max_duration, resolution=None) -> Path:
+    operation = "source-part"
+    seed_stream_resolution(task_id, resolution, duration, operation=operation)
+    return _download(url, ranges=[(start, end)], expected_duration=duration, max_duration=max_duration,
+                     task_id=task_id, operation=operation, sections_only=True)
 
 
 def clear_stream_task_cache(task_id: Optional[str], operation: Optional[str] = None) -> None:

@@ -12,7 +12,12 @@
     "defaultBadge": "Padrão",
     "setDefault": "Tornar padrão",
     "edit": "Editar",
-    "delete": "Excluir"
+    "delete": "Excluir",
+    "viewAnalytics": "Ver análises",
+    "views": "{count, plural, one {{formatted} visualização} other {{formatted} visualizações}}",
+    "posts": "{count, plural, one {# clipe} other {# clipes}}",
+    "engagement": "{rate} engajamento",
+    "virality": "{score} viralidade"
   },
   "deleteConfirm": "Excluir a campanha \"{name}\"? As tarefas que a usam continuam funcionando e o conteúdo gerado permanece.",
   "form": {

@@ -12,7 +12,12 @@
     "defaultBadge": "Predeterminada",
     "setDefault": "Hacer predeterminada",
     "edit": "Editar",
-    "delete": "Eliminar"
+    "delete": "Eliminar",
+    "viewAnalytics": "Ver analíticas",
+    "views": "{count, plural, one {{formatted} vista} other {{formatted} vistas}}",
+    "posts": "{count, plural, one {# clip} other {# clips}}",
+    "engagement": "{rate} interacción",
+    "virality": "{score} viralidad"
   },
   "deleteConfirm": "¿Eliminar la campaña \"{name}\"? Las tareas que la usan siguen funcionando y su contenido generado se mantiene.",
   "form": {

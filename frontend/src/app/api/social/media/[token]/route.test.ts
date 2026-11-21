@@ -1,4 +1,4 @@
-import { GET } from "./route";
+import { GET, HEAD } from "./route";
 import { fetchBackend } from "@/server/backend-api";
 
 vi.mock("@/server/backend-api", async () => {
@@ -51,5 +51,27 @@ describe("/api/social/media/[token]", () => {
     expect(response.status).toBe(206);
     expect(response.headers.get("content-range")).toBe("bytes 0-10/11");
     await expect(response.text()).resolves.toBe("video-bytes");
+  });
+
+  it("proxies a HEAD request without opening a video stream", async () => {
+    const token = "abcdefghijklmnopqrstuvwxyz012345";
+    vi.mocked(fetchBackend).mockResolvedValue(
+      new Response(null, {
+        headers: { "Content-Type": "video/mp4", "Content-Length": "11" },
+      }),
+    );
+
+    const response = await HEAD(
+      new Request(`http://localhost/api/social/media/${token}`, { method: "HEAD" }),
+      { params: Promise.resolve({ token }) },
+    );
+
+    expect(fetchBackend).toHaveBeenCalledWith(
+      `/social/media/${token}`,
+      expect.objectContaining({ method: "HEAD" }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBe("11");
+    expect(response.body).toBeNull();
   });
 });

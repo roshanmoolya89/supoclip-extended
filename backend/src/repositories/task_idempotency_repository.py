@@ -36,7 +36,8 @@ async def find_task_for_key(db, user_id: str, key: str, request_hash: str):
     """
     row = (await db.execute(text(f"""
         SELECT k.task_id AS id, k.request_hash,
-               t.source_metadata->>'processing_job_id' AS job_id
+               t.source_metadata->>'processing_job_id' AS job_id,
+               t.source_metadata->>'batch_id' AS batch_id
         FROM task_idempotency_keys k
         LEFT JOIN tasks t ON t.id = k.task_id
         WHERE k.user_id = :user AND k.idempotency_key = :key AND k.{_LIVE}

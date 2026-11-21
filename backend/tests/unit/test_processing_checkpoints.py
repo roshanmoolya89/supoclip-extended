@@ -10,6 +10,7 @@ from src.repositories.task_checkpoint_repository import checkpoint_input_key
 from src.services import video_service as module
 from src.services.video_service import VideoService
 from src.workflows.contracts import WorkflowOptions, WorkflowSpec
+from src.youtube_source import build_time_map, save_time_map
 
 
 @pytest.fixture
@@ -71,9 +72,41 @@ def pipeline(tmp_path, monkeypatch):
             checkpoint=copy.deepcopy(state["checkpoint"]), checkpoint_callback=save, **kwargs,
         )
 
-    yield SimpleNamespace(run=run, state=state, source=source, words=words,
+    yield SimpleNamespace(run=run, state=state, source=source, render=render, words=words,
                           transcription=transcription, analysis=analysis, config=config)
     set_config_override(None)
+
+
+@pytest.mark.asyncio
+async def test_youtube_part_downloads_selected_video_and_reuses_paid_stages(pipeline):
+    p = pipeline
+    # The transcript and selected cuts are relative to the part. A stitched
+    # video still needs the audio word times moved to its own playback clock.
+    p.words["words"][0].update(start=6000, end=6500)
+    p.analysis.return_value.most_relevant_segments[0].update(start_time="00:05", end_time="00:25")
+    full_part = AsyncMock(side_effect=RuntimeError("full part unavailable"))
+    selected = AsyncMock(side_effect=[RuntimeError("temporary download failure"), p.render])
+    options = {
+        "part_media": full_part,
+        "part_range": (14400, 14520),
+        "part_audio": AsyncMock(return_value=p.source),
+        "part_highlights": selected,
+    }
+    with pytest.raises(RuntimeError, match="full part unavailable"):
+        await p.run(**options)
+
+    p.source.with_suffix(".transcript_cache.json").unlink()
+    save_time_map(p.render, build_time_map([(5, 25)]))
+    result = await p.run(**options)
+
+    p.transcription.assert_awaited_once()
+    p.analysis.assert_awaited_once()
+    full_part.assert_awaited_once()
+    assert selected.await_args_list[0] == selected.await_args_list[1]
+    assert result["segments_to_render"][0]["start_time"] == "00:05"
+    assert json.loads(p.render.with_suffix(".transcript_cache.json").read_text())["words"] == [
+        {"text": "Hello", "start": 1000, "end": 1500},
+    ]
 
 
 @pytest.mark.asyncio

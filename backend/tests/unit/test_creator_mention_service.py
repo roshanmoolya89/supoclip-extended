@@ -200,14 +200,24 @@ async def test_request_queues_one_job_per_task(repo):
 
 
 @pytest.mark.asyncio
-async def test_request_skips_tasks_without_a_campaign_or_already_done(repo):
+async def test_request_skips_tasks_already_done(repo):
     queue = AsyncMock()
-    repo["task"]["campaign_id"] = None
-    assert await request_creator_mentions(db(), "t1", queue=queue) is False
-    repo["task"]["campaign_id"] = "c1"
     repo["task"]["creator_mentions_status"] = "completed"
     assert await request_creator_mentions(db(), "t1", queue=queue) is False
     queue.enqueue_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_request_extracts_tasks_without_a_campaign(repo):
+    queue = AsyncMock()
+    repo["task"]["campaign_id"] = None
+    assert await request_creator_mentions(db(), "t1", queue=queue) is True
+    queue.enqueue_job.assert_awaited_once_with(
+        "extract_task_creator_mentions",
+        "t1",
+        _queue_name="supoclip_ai",
+        _job_id="creator_mentions:t1",
+    )
 
 
 @pytest.mark.asyncio

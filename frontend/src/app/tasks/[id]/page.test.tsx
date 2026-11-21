@@ -201,7 +201,8 @@ describe("task page workflows", () => {
     });
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Campaign package" }));
+    fireEvent.pointerDown(await screen.findByTestId("download-more-actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Campaign package" }));
 
     await waitFor(() =>
       expect(clicked).toEqual(["/api/tasks/task-1/campaign-export/zip"])
@@ -219,7 +220,7 @@ describe("task page workflows", () => {
     renderPage();
 
     expect(await screen.findByRole("tablist")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download all" })).toBeInTheDocument();
+    expect(screen.getByTestId("download-more-actions")).toBeInTheDocument();
   });
 
   it("offers one retry for a series that was stopped part-way", async () => {

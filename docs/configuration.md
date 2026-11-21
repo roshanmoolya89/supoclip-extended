@@ -162,12 +162,41 @@ These settings affect clip generation speed, throughput, and defaults.
 | `QUEUE_DELAY_ALERT_INTERVAL_SECONDS` | `900` | Minimum time between those queue-delay reports |
 | `EMBED_CRON_WORKER` | `1` | When `1`, the worker process also starts the cron worker on queue `supoclip_cron`. Set `0` if the optional Compose `cron-worker` service (profile `cron`) is running instead, and on video workers that run on a different machine from the API |
 | `UPLOAD_COPY_WAIT_SECONDS` | `1800` | How long a video worker on another machine waits for an upload to be copied from the API's disk to object storage before the task fails (minimum 60). See [Video workers on other machines](./render-worker.md) |
-| `MAX_VIDEO_DURATION` | `5400` | Maximum accepted upload length and baseline YouTube length in seconds |
+| `MAX_VIDEO_DURATION` | `5400` | Hosted upload and baseline YouTube length in seconds, and the default for `MAX_SOURCE_PART_DURATION_SECONDS` |
+| `MAX_SOURCE_PART_DURATION_SECONDS` | `5400` | Maximum analyzed duration of a single part. The composer offers 60- and 90-minute part sizes that fit this limit. |
+| `MAX_SOURCE_VIDEO_DURATION_SECONDS` | `43200` | Hard ceiling in seconds for the original source, including when only a section is processed. Hosted source limits still apply. |
 | `MAX_VIDEO_UPLOAD_BYTES` | `4000000000` | Maximum uploaded file size, in bytes (4 GB). Checked in the browser before the upload starts, and again by the API and presigned upload session so it cannot be bypassed. Set `NEXT_PUBLIC_MAX_VIDEO_UPLOAD_BYTES` to the same value so the pre-upload check matches before the billing summary loads. Sources above 1080p or 60 fps are scaled down to that ceiling before transcription and rendering; plans with a lower output resolution still receive that lower resolution |
 | `PRO_YOUTUBE_MAX_VIDEO_DURATION` | `5400` | Maximum YouTube length for active or trialing Pro subscriptions, in seconds |
 | `SCALE_YOUTUBE_MAX_VIDEO_DURATION` | `10800` | Maximum YouTube length for active or trialing Creator (`scale`) subscriptions, in seconds |
 | `MAX_CLIPS` | `10` | Hard cap on clips per task in every processing mode |
 | `CLIP_DURATION` | `30` | Default clip duration target in seconds |
+
+### Long sources
+
+Self-hosters can raise the original recording ceiling independently of the
+per-part limit. For example, set `MAX_SOURCE_VIDEO_DURATION_SECONDS=90000`
+for up to 25 hours, then recreate the API and worker services to load it.
+
+The composer checks supported video links and shows their duration before
+processing. Recent successful link checks are reused for up to two minutes
+through Redis. The API validates uploaded files before admitting them, and the
+composer shows an estimate when the browser can read the file metadata.
+When a streaming provider reports that a recording is still in progress, retry
+the link once the stream ends and the recording length is stable.
+
+For a source above the per-part limit, choose an exact range or split the full
+recording into sequential parts. The last part may be shorter. The batch page
+shows progress across the parts and lets you retry failed parts or cancel the
+remaining work. Clip source timestamps refer to the original recording.
+
+Twitch and Kick can fetch seekable HLS sections. YouTube section fetching uses
+`YOUTUBE_PROXY_URL`. When section fetch is unavailable, shared object storage
+allows the worker to download the original once per batch within the configured
+download byte budget and seek within it for each part. Local installs without
+shared object storage can upload the source file when a provider cannot fetch
+individual sections. An uploaded original is reused for all its parts.
+The media sweep keeps staged originals while their batch has parts. After the
+parts or account are deleted, the sweep reclaims the staged original.
 
 ### Workflows
 
@@ -338,7 +367,9 @@ that app from **Settings → Social Accounts**; tokens are stored encrypted with
 |---|---|
 | `YOUTUBE_OAUTH_CLIENT_ID` / `YOUTUBE_OAUTH_CLIENT_SECRET` | Google OAuth client (Web application) with the YouTube Data API v3 enabled. `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` are accepted as aliases. |
 | `TIKTOK_CLIENT_KEY` / `TIKTOK_CLIENT_SECRET` | TikTok for Developers app with Login Kit and the Content Posting API (scopes `user.info.basic`, `video.publish`, `video.list`) |
-| `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` | Meta app using "Instagram API with Instagram Login". `META_APP_ID` / `META_APP_SECRET` are accepted as aliases. |
+| `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET` | App credentials for Instagram Login or Facebook Login for Business (Unified Login). `META_APP_ID` / `META_APP_SECRET` are accepted as aliases. |
+| `INSTAGRAM_CONFIG_ID` | Facebook Login for Business configuration ID for Unified Login. `META_CONFIG_ID` is accepted as an alias. |
+| `INSTAGRAM_OAUTH_URI` | Optional Meta Dialog OAuth URL for Unified Login. SupoClip sets the callback and OAuth state per request. `META_OAUTH_URI` is accepted as an alias. |
 | `SOCIAL_OAUTH_REDIRECT_BASE_URL` | Base URL for OAuth callbacks; defaults to `NEXT_PUBLIC_APP_URL` |
 | `SOCIAL_PUBLIC_MEDIA_BASE_URL` | Base URL Instagram fetches videos from; defaults to `NEXT_PUBLIC_APP_URL` and must be publicly reachable |
 | `SOCIAL_METRICS_REFRESH_HOURS` | Minimum hours between metric pulls per post (default `6`) |
@@ -367,12 +398,9 @@ before the rollout changed. Already accepted uploads may still be polled and
 accounts can still be disconnected. This gate does not change pricing-page
 availability labels or publish any clips automatically.
 
-Register this redirect URI on every platform, replacing `<provider>` with
-`youtube`, `tiktok` or `instagram`:
-
-```
-${NEXT_PUBLIC_APP_URL}/api/social/callback/<provider>
-```
+Register `<callback-base-url>/api/social/callback/<provider>` on every platform,
+replacing `<provider>` with `youtube`, `tiktok` or `instagram`. The callback base
+URL is `SOCIAL_OAUTH_REDIRECT_BASE_URL` when set, or `NEXT_PUBLIC_APP_URL` otherwise.
 
 Platform review notes (the APIs themselves are free):
 
@@ -390,15 +418,21 @@ Platform review notes (the APIs themselves are free):
 - **Instagram**: requires a professional (Business or Creator) account. Meta App
   Review is needed before accounts outside the app's testers can connect.
 
+For Unified Login, use the Facebook Login for Business app credentials and
+configuration ID. For Instagram Login, use the Instagram app credentials and
+leave `INSTAGRAM_CONFIG_ID` and `INSTAGRAM_OAUTH_URI` blank. When using a local
+HTTPS tunnel, sign into SupoClip on the tunnel URL before connecting so the
+browser session is available when Meta redirects back.
+
 ### Deployment and verification
 
 The API applies `20260901_0001_social_publishing.sql` on startup through the
 existing migration runner. It adds four social publishing tables; it does not
 change existing clip or account records. Back up the database before deploying.
 The API and worker need the same database, clip storage, encryption key, and
-provider credentials. Restart both after changing environment variables. The
-frontend proxies OAuth and media requests; provider secrets belong on the API
-and worker, not in `NEXT_PUBLIC_*` variables.
+provider credentials. Apply `.env` changes in local Docker Compose with
+`docker compose up -d backend worker`. The frontend proxies OAuth and media
+requests. Keep provider secrets on the API and worker.
 
 With no provider credentials, task creation and editing remain available and
 Social Accounts explains that publishing is not configured. Configure one

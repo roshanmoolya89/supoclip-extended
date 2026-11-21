@@ -104,6 +104,12 @@ class Config:
         )
 
         self.max_video_duration = int(os.getenv("MAX_VIDEO_DURATION", "5400"))
+        self.max_source_part_duration_seconds = max(1, int(os.getenv(
+            "MAX_SOURCE_PART_DURATION_SECONDS", str(self.max_video_duration)
+        )))
+        self.max_source_video_duration_seconds = max(1, int(os.getenv(
+            "MAX_SOURCE_VIDEO_DURATION_SECONDS", "43200"
+        )))
         # YouTube sources can be longer on paid tiers. Uploads continue to use
         # max_video_duration regardless of plan.
         self.pro_youtube_max_video_duration = int(
@@ -201,6 +207,7 @@ class Config:
         )
 
         self.self_host = self._get_bool_env("SELF_HOST", True)
+        self.youtube_shared_batch_transcript = self._get_bool_env("YOUTUBE_SHARED_BATCH_TRANSCRIPT", False)
         self.monetization_enabled = not self.self_host
         self.backend_auth_secret = self._get_optional_env("BACKEND_AUTH_SECRET")
         # Shared with the MCP server; enables its OAuth endpoints (/internal/mcp-oauth).
@@ -273,6 +280,12 @@ class Config:
         self.instagram_app_secret = self._get_optional_env(
             "INSTAGRAM_APP_SECRET"
         ) or self._get_optional_env("META_APP_SECRET")
+        self.instagram_config_id = self._get_optional_env(
+            "INSTAGRAM_CONFIG_ID"
+        ) or self._get_optional_env("META_CONFIG_ID")
+        self.instagram_oauth_uri = self._get_optional_env(
+            "INSTAGRAM_OAUTH_URI"
+        ) or self._get_optional_env("META_OAUTH_URI")
         # OAuth callbacks and public media fetches (Instagram pulls the video
         # from a URL) both go through the frontend, so they default to the
         # public app URL.

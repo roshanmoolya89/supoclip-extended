@@ -10,6 +10,11 @@ from src.ai import (
 )
 
 
+@pytest.fixture(autouse=True)
+def fake_additional_clips_agent(monkeypatch):
+    monkeypatch.setattr("src.ai.get_additional_clips_agent", lambda clip_length="auto": MagicMock())
+
+
 def test_build_additional_clips_prompt_formats_clips_and_instructions():
     transcript = "[00:01 - 00:30] First thought here.\n[00:30 - 01:00] Second thought here."
     existing_clips = [

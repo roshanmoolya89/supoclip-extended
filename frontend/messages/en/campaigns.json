@@ -12,7 +12,12 @@
     "defaultBadge": "Default",
     "setDefault": "Make default",
     "edit": "Edit",
-    "delete": "Delete"
+    "delete": "Delete",
+    "viewAnalytics": "View analytics",
+    "views": "{count, plural, one {{formatted} view} other {{formatted} views}}",
+    "posts": "{count, plural, one {# clip} other {# clips}}",
+    "engagement": "{rate} engagement",
+    "virality": "{score} virality"
   },
   "deleteConfirm": "Delete the campaign \"{name}\"? Tasks using it keep working, and its generated content stays in place.",
   "form": {

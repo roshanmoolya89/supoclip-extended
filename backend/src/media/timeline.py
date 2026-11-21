@@ -721,8 +721,8 @@ def parse_transcript_lines(transcript: str) -> List[Dict[str, Any]]:
     """Parse formatted transcript lines into timestamped records."""
     lines: List[Dict[str, Any]] = []
     pattern = re.compile(
-        r"^\[(?P<start>\d{1,3}:\d{2}(?::\d{2})?)\s*-\s*"
-        r"(?P<end>\d{1,3}:\d{2}(?::\d{2})?)\]\s*(?P<text>.*)$"
+        r"^\[(?P<start>\d{1,4}:\d{2}(?::\d{2})?)\s*-\s*"
+        r"(?P<end>\d{1,4}:\d{2}(?::\d{2})?)\]\s*(?P<text>.*)$"
     )
     for raw_line in transcript.splitlines():
         match = pattern.match(raw_line.strip())
@@ -797,7 +797,7 @@ def detect_audio_peak_times(video_path: Path, max_peaks: int = 8) -> List[float]
     return sorted(peaks)
 
 
-def build_clip_signal_summary(video_path: Path, transcript: str) -> str:
+def build_clip_signal_summary(video_path: Path | None, transcript: str) -> str:
     """Build deterministic clipping hints for the LLM ranking step."""
     transcript_lines = parse_transcript_lines(transcript)
     if not transcript_lines:
@@ -810,7 +810,7 @@ def build_clip_signal_summary(video_path: Path, transcript: str) -> str:
         re.IGNORECASE,
     )
     candidates: List[Tuple[float, Dict[str, Any], str]] = []
-    audio_peaks = detect_audio_peak_times(video_path)
+    audio_peaks = detect_audio_peak_times(video_path) if video_path is not None else []
 
     for idx, line in enumerate(transcript_lines):
         text = line["text"]

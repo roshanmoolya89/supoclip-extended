@@ -20,6 +20,7 @@ export function GenerationCard({ generation, selected, onToggle, selectionDisabl
   className?: string;
 }) {
   const t = useTranslations("library");
+  const tParts = useTranslations("home.sourceParts");
   const locale = useLocale();
   const active = ACTIVE_TASK_STATUSES.includes(generation.status);
   const failed = generation.status === "error";
@@ -67,6 +68,7 @@ export function GenerationCard({ generation, selected, onToggle, selectionDisabl
         <div className="mt-2.5 space-y-1 px-0.5">
           <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{generation.source_title}</h3>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            {generation.part_index != null && <span>{tParts("partLabel", { part: generation.part_index + 1 })}</span>}
             <span>{timeAgoLabel(generation.created_at, locale)}</span>
             {(showStatus || generation.status !== "completed") && <StatusBadge status={generation.status} />}
           </div>

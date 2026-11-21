@@ -91,6 +91,15 @@ async def extract_campaign_rules(request: Request, db: AsyncSession = Depends(ge
     return {"extracted": extracted}
 
 
+@router.get("/analytics")
+async def get_campaigns_analytics(
+    request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Aggregate audience performance across all user campaigns."""
+    user_id = await _user_id(request, db)
+    return await _service(db).get_campaigns_analytics_overview(user_id)
+
+
 @router.get("/{campaign_id}")
 async def get_campaign(
     campaign_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -98,6 +107,18 @@ async def get_campaign(
     user_id = await _user_id(request, db)
     try:
         return {"campaign": await _service(db).get_campaign(user_id, campaign_id)}
+    except CampaignError as exc:
+        raise _http_error(exc)
+
+
+@router.get("/{campaign_id}/analytics")
+async def get_campaign_analytics(
+    campaign_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Detailed audience performance analytics for a single campaign."""
+    user_id = await _user_id(request, db)
+    try:
+        return await _service(db).get_campaign_analytics(user_id, campaign_id)
     except CampaignError as exc:
         raise _http_error(exc)
 

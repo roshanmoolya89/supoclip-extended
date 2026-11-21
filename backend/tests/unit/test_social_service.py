@@ -55,6 +55,8 @@ class FakeRepo:
         self.duration_rows = []
         self.top_posts = []
         self.provider_rows = []
+        self.campaign_rows = []
+        self.daily_views_rows = []
         self.clips = {}
 
     # accounts
@@ -138,6 +140,32 @@ class FakeRepo:
         self.posts[post_id].update(fields)
         self.posts[post_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
 
+    async def set_pending_handle(self, db, post_id, *, pending_handle):
+        if post_id in self.posts:
+            self.posts[post_id]["pending_handle"] = pending_handle
+            self.posts[post_id]["claimed_at"] = None
+            self.posts[post_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    async def claim_pending_publish(self, db, post_id, pending_handle, *, lease_seconds=300):
+        post = self.posts.get(post_id)
+        if not post or post["status"] != "publishing" or post.get("pending_handle") != pending_handle:
+            return False
+        if post.get("external_post_id") is not None:
+            return False
+        claimed_at = post.get("claimed_at")
+        if claimed_at:
+            dt = datetime.fromisoformat(claimed_at) if isinstance(claimed_at, str) else claimed_at
+            if datetime.now(timezone.utc) - dt < timedelta(seconds=lease_seconds):
+                return False
+        post["claimed_at"] = datetime.now(timezone.utc).isoformat()
+        post["updated_at"] = datetime.now(timezone.utc).isoformat()
+        return True
+
+    async def release_pending_publish_claim(self, db, post_id):
+        if post_id in self.posts:
+            self.posts[post_id]["claimed_at"] = None
+            self.posts[post_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+
     # The conditional transitions mirror the SQL WHERE clauses.
     async def claim_post(self, db, post_id, *, media_token_expires_at):
         post = self.posts.get(post_id)
@@ -210,17 +238,63 @@ class FakeRepo:
         return None
 
     # performance
-    async def get_performance_by_hook_type(self, db, user_id):
+    async def get_performance_by_hook_type(self, db, user_id, campaign_id=None):
         return self.hook_rows
 
-    async def get_duration_performance(self, db, user_id):
+    async def get_duration_performance(self, db, user_id, campaign_id=None):
         return self.duration_rows
 
-    async def get_top_posts(self, db, user_id, limit=5):
+    async def get_top_posts(self, db, user_id, limit=5, campaign_id=None):
         return self.top_posts[:limit]
 
-    async def get_performance_by_provider(self, db, user_id):
+    async def get_performance_by_provider(self, db, user_id, campaign_id=None):
         return self.provider_rows
+
+    async def get_performance_by_campaign(self, db, user_id):
+        return self.campaign_rows
+
+    async def get_daily_new_views(self, db, user_id, days=30, campaign_id=None):
+        return self.daily_views_rows
+
+    async def get_conflicting_scheduled_posts(
+        self, db, social_account_id, *, target_time, buffer_seconds=300, exclude_post_id=None
+    ):
+        conflicts = []
+        for post in self.posts.values():
+            if post.get("social_account_id") != social_account_id:
+                continue
+            if post.get("status") not in ("scheduled", "queued", "publishing"):
+                continue
+            if exclude_post_id and post.get("id") == exclude_post_id:
+                continue
+            sched = post.get("scheduled_for")
+            if not sched:
+                continue
+            dt = datetime.fromisoformat(sched) if isinstance(sched, str) else sched
+            if abs((dt - target_time).total_seconds()) < buffer_seconds:
+                conflicts.append(dict(post))
+        return conflicts
+
+    async def find_next_available_slot(
+        self, db, social_account_id, *, requested_time, min_interval_seconds=300, max_iterations=50, exclude_post_id=None
+    ):
+        candidate = requested_time
+        for _ in range(max_iterations):
+            conflicts = await self.get_conflicting_scheduled_posts(
+                db,
+                social_account_id,
+                target_time=candidate,
+                buffer_seconds=min_interval_seconds,
+                exclude_post_id=exclude_post_id,
+            )
+            if not conflicts:
+                return candidate
+            latest = max(
+                datetime.fromisoformat(c["scheduled_for"]) if isinstance(c["scheduled_for"], str) else c["scheduled_for"]
+                for c in conflicts
+            )
+            candidate = latest + timedelta(seconds=min_interval_seconds)
+        return candidate
 
 
 class FakeClipRepo:
@@ -322,6 +396,7 @@ def service(provider, tmp_path):
     config.social_performance_min_posts = 3
     config.social_publish_max_attempts = 3
     config.social_publishing_access = "all"
+    config.social_publishing_providers = frozenset({"youtube", "tiktok", "instagram"})
 
     clip_path = tmp_path / "clip.mp4"
     clip_path.write_bytes(b"video")
@@ -1507,6 +1582,33 @@ async def test_performance_context_requires_minimum_posts(service):
     assert summary["personalization_active"] is True
 
 
+@pytest.mark.asyncio
+async def test_performance_summary_includes_by_campaign_when_unfiltered(service):
+    service.repo.provider_rows = [{"provider": "youtube", "posts": 4, "total_views": 1200}]
+    service.repo.hook_rows = [{"hook_type": "question", "posts": 4, "median_views": 300, "avg_engagement_rate": 0.05}]
+    service.repo.campaign_rows = [
+        {"campaign_id": "c1", "campaign_name": "Summer Drop", "posts": 3, "total_views": 1000, "avg_engagement_rate": 0.06},
+        {"campaign_id": None, "campaign_name": "Unassigned", "posts": 1, "total_views": 200, "avg_engagement_rate": 0.02},
+    ]
+    summary = await service.get_performance_summary("user-1")
+    assert summary["campaign_id"] is None
+    assert summary["total_published"] == 4
+    assert len(summary["by_campaign"]) == 2
+    assert summary["by_campaign"][0]["campaign_name"] == "Summer Drop"
+    assert summary["by_campaign"][1]["campaign_name"] == "Unassigned"
+
+
+@pytest.mark.asyncio
+async def test_performance_summary_scopes_to_campaign_id(service):
+    service.repo.provider_rows = [{"provider": "tiktok", "posts": 2, "total_views": 800}]
+    service.repo.hook_rows = [{"hook_type": "story", "posts": 2, "median_views": 400, "avg_engagement_rate": 0.08}]
+    summary = await service.get_performance_summary("user-1", campaign_id="c1")
+    assert summary["campaign_id"] == "c1"
+    assert summary["total_published"] == 2
+    # When scoped to a single campaign, by_campaign is empty list
+    assert summary["by_campaign"] == []
+
+
 async def test_tiktok_options_are_account_specific_and_reject_unowned_accounts(service, provider):
     account = await _connect(service)
     service.repo.accounts[account['id']]['provider'] = 'tiktok'
@@ -1756,6 +1858,103 @@ async def test_create_posts_batch_schedule_staggering(service, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_create_posts_batch_stagger_per_account(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.repositories.campaign_repository import CampaignRepository
+
+    account1 = await _connect(service)
+    account2 = await _connect(service)
+    monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
+
+    future_base = "2026-12-01T10:00:00Z"
+    items = [
+        {"clip_id": "clip-1", "social_account_id": account1["id"], "title": "A1", "caption": "C1", "scheduled_for": future_base},
+        {"clip_id": "clip-1", "social_account_id": account2["id"], "title": "B1", "caption": "C2", "scheduled_for": future_base},
+        {"clip_id": "clip-1", "social_account_id": account1["id"], "title": "A2", "caption": "C3", "scheduled_for": future_base},
+        {"clip_id": "clip-1", "social_account_id": account2["id"], "title": "B2", "caption": "C4", "scheduled_for": future_base},
+    ]
+
+    result = await service.create_posts_batch(
+        "user-1", items, stagger_seconds=300, stagger_mode="per_account", task_id="task-1"
+    )
+    assert len(result["accepted"]) == 4
+    p_a1 = result["accepted"][0]["post"]
+    p_b1 = result["accepted"][1]["post"]
+    p_a2 = result["accepted"][2]["post"]
+    p_b2 = result["accepted"][3]["post"]
+
+    # Account 1 & Account 2 first posts start at base time
+    assert p_a1["scheduled_for"] == p_b1["scheduled_for"]
+    # Account 1 second post is staggered by 300s
+    assert p_a2["scheduled_for"] == p_a1["scheduled_for"] + timedelta(seconds=300)
+    # Account 2 second post is staggered by 300s
+    assert p_b2["scheduled_for"] == p_b1["scheduled_for"] + timedelta(seconds=300)
+
+
+@pytest.mark.asyncio
+async def test_create_posts_batch_conflict_detection_and_auto_resolution(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.repositories.campaign_repository import CampaignRepository
+
+    account = await _connect(service)
+    monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
+
+    future_base = "2026-12-01T12:00:00Z"
+
+    # Pre-seed an existing scheduled post on this account at future_base
+    await service.repo.create_post(
+        service.db,
+        user_id="user-1",
+        task_id="task-1",
+        clip_id="clip-1",
+        social_account_id=account["id"],
+        provider="youtube",
+        status="scheduled",
+        scheduled_for=datetime.fromisoformat(future_base),
+        title="Existing Post",
+        caption="Existing Caption",
+        hashtags=[],
+        privacy_level="public",
+        media_token="token-existing",
+        source_file_path="/tmp/existing.mp4",
+        clip_snapshot={"duration": 15},
+    )
+
+    # 1. With auto_resolve_conflicts=False, it should fail with scheduling_conflict code
+    fail_result = await service.create_posts_batch(
+        "user-1",
+        [{"clip_id": "clip-1", "social_account_id": account["id"], "title": "New Post", "caption": "Cap", "scheduled_for": future_base}],
+        auto_resolve_conflicts=False,
+        prevent_conflicts=True,
+        task_id="task-1",
+    )
+    assert len(fail_result["failed"]) == 1
+    assert fail_result["failed"][0]["code"] == "scheduling_conflict"
+
+    # 2. With auto_resolve_conflicts=True, it should auto-shift to next available slot (T + 300s)
+    ok_result = await service.create_posts_batch(
+        "user-1",
+        [{"clip_id": "clip-1", "social_account_id": account["id"], "title": "New Post 2", "caption": "Cap", "scheduled_for": future_base}],
+        auto_resolve_conflicts=True,
+        prevent_conflicts=True,
+        task_id="task-1",
+    )
+    assert len(ok_result["accepted"]) == 1
+    resolved_post = ok_result["accepted"][0]["post"]
+    assert resolved_post["scheduled_for"] == datetime.fromisoformat(future_base) + timedelta(seconds=300)
+
+    # 3. Test check_schedule_conflicts service method
+    conflict_check = await service.check_schedule_conflicts(
+        "user-1", social_account_id=account["id"], scheduled_for=future_base
+    )
+    assert conflict_check["has_conflict"] is True
+    assert len(conflict_check["conflicting_posts"]) >= 1
+    assert conflict_check["suggested_slot"] is not None
+
+
+@pytest.mark.asyncio
 async def test_batch_posts_api_route(service, monkeypatch):
     from unittest.mock import AsyncMock
     from fastapi import FastAPI
@@ -1791,3 +1990,120 @@ async def test_batch_posts_api_route(service, monkeypatch):
         assert data["total"] == 1
         assert len(data["accepted"]) == 1
         assert data["accepted"][0]["post"]["title"] == "API batch post"
+
+
+@pytest.mark.asyncio
+async def test_instagram_async_container_lifecycle_and_atomic_claim(service, monkeypatch):
+    from unittest.mock import AsyncMock
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "instagram"
+
+    class FakeInstagramProvider:
+        name = "instagram"
+        is_configured = True
+        supported_privacy_levels = ("public",)
+        needs_local_file = False
+
+        def __init__(self):
+            self.publish_calls = []
+            self.status_calls = []
+            self.complete_calls = []
+
+        def publish(self, token, request):
+            self.publish_calls.append(request)
+            return PublishResult(
+                external_post_id=None,
+                external_url=None,
+                pending_handle="ig-container-100",
+                raw={"container_id": "ig-container-100"},
+            )
+
+        def check_container_status(self, token, container_id):
+            self.status_calls.append(container_id)
+            return {"status_code": "IN_PROGRESS", "id": container_id}
+
+        def complete_publish(self, token, container_id):
+            self.complete_calls.append(container_id)
+            return PublishResult(
+                external_post_id="ig-media-999",
+                external_url="https://instagram.com/reel/999",
+                raw={"media_id": "ig-media-999"},
+            )
+
+    fake_ig = FakeInstagramProvider()
+    monkeypatch.setattr("src.services.social_service.get_provider", lambda prov, cfg: fake_ig)
+    monkeypatch.setattr(service, "_resolve_publish_media", AsyncMock(return_value=("/tmp/clip.mp4", "https://app.test/media/tok")))
+
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="IG Reel", caption="Capt", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    service.repo.posts[post["id"]]["provider"] = "instagram"
+
+    # Step 1: publish_post initiates container creation and transitions post to publishing with pending_handle
+    published_init = await service.publish_post(post["id"])
+    assert published_init["status"] == "publishing"
+    assert published_init["pending_handle"] == "ig-container-100"
+    assert len(fake_ig.publish_calls) == 1
+
+    # Step 2: resolve_pending_post while IN_PROGRESS keeps post in publishing
+    resolved_in_prog = await service.resolve_pending_post(published_init)
+    assert resolved_in_prog["status"] == "publishing"
+    assert resolved_in_prog["external_post_id"] is None
+    assert len(fake_ig.complete_calls) == 0
+
+    # Step 3: container finishes -> worker atomically claims and calls complete_publish
+    fake_ig.check_container_status = lambda token, cid: {"status_code": "FINISHED", "id": cid}
+    resolved_finished = await service.resolve_pending_post(published_init)
+    assert resolved_finished["status"] == "published"
+    assert resolved_finished["external_post_id"] == "ig-media-999"
+    assert resolved_finished["external_url"] == "https://instagram.com/reel/999"
+    assert len(fake_ig.complete_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_instagram_concurrent_publish_claim_prevents_duplicate_publish(service, monkeypatch):
+    account = await _connect(service)
+    service.repo.accounts[account["id"]]["provider"] = "instagram"
+
+    class FakeInstagramProvider:
+        name = "instagram"
+        is_configured = True
+        supported_privacy_levels = ("public",)
+        needs_local_file = False
+        complete_call_count = 0
+
+        def check_container_status(self, token, container_id):
+            return {"status_code": "FINISHED", "id": container_id}
+
+        def complete_publish(self, token, container_id):
+            self.complete_call_count += 1
+            return PublishResult(
+                external_post_id="ig-media-123",
+                external_url="https://instagram.com/reel/123",
+            )
+
+    fake_ig = FakeInstagramProvider()
+    monkeypatch.setattr("src.services.social_service.get_provider", lambda prov, cfg: fake_ig)
+
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="IG Reel", caption="Capt", hashtags=[], privacy_level="public", scheduled_for=None,
+    )
+    service.repo.posts[post["id"]]["provider"] = "instagram"
+    service.repo.posts[post["id"]]["status"] = "publishing"
+    service.repo.posts[post["id"]]["pending_handle"] = "container-456"
+
+    # First worker claims the lease and publishes
+    result_worker1 = await service.resolve_pending_post(dict(service.repo.posts[post["id"]]))
+    assert result_worker1["status"] == "published"
+    assert fake_ig.complete_call_count == 1
+
+    # Second worker simulates concurrent check before status changed to published
+    post_still_publishing = dict(service.repo.posts[post["id"]])
+    post_still_publishing["status"] = "publishing"
+    post_still_publishing["external_post_id"] = None
+    # claimed_at is already held by worker 1
+    result_worker2 = await service.resolve_pending_post(post_still_publishing)
+    # Worker 2 was blocked by atomic claim lease, complete_publish was NOT called again
+    assert fake_ig.complete_call_count == 1

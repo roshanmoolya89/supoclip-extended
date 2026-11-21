@@ -45,7 +45,7 @@ CAPTION_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "hormozi": {
         "name": "Hormozi",
         "description": "Bold green highlight with a pill behind the active word",
-        "font_family": "Montserrat-Variable-wght",
+        "font_family": "THEBOLDFONT",
         "font_size": 32,
         "font_color": "#FFFFFF",
         "highlight_color": "#00FF66",  # Bright green

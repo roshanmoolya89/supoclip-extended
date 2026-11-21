@@ -12,7 +12,12 @@
     "defaultBadge": "Bawaan",
     "setDefault": "Jadikan bawaan",
     "edit": "Edit",
-    "delete": "Hapus"
+    "delete": "Hapus",
+    "viewAnalytics": "Lihat analitik",
+    "views": "{count, plural, one {{formatted} penayangan} other {{formatted} penayangan}}",
+    "posts": "{count, plural, one {# klip} other {# klip}}",
+    "engagement": "{rate} interaksi",
+    "virality": "{score} viralitas"
   },
   "deleteConfirm": "Hapus kampanye \"{name}\"? Task yang memakainya tetap berfungsi, dan konten yang sudah dibuat tetap ada.",
   "form": {

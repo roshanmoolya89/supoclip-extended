@@ -50,6 +50,7 @@ from ..youtube_source import (
 )
 from ..video_utils import (
     get_video_transcript,
+    transcribe_with_youtube_captions,
     create_clips_with_transitions,
     create_optimized_clip,
     load_cached_transcript_data,
@@ -813,6 +814,9 @@ class VideoService:
         performance_context: Optional[str] = None,
         clip_length: str = "auto",
         instructions: Optional[str] = None,
+        *,
+        saved_windows: dict[str, dict] | None = None,
+        save_window: Callable[[str, dict], Awaitable[None]] | None = None,
     ) -> Any:
         """
         Analyze transcript with AI to find relevant segments.
@@ -828,6 +832,7 @@ class VideoService:
             clip_length=clip_length,
             include_reserve=True,
             **({"instructions": instructions} if instructions else {}),
+            **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
         )
         logger.info(
             f"AI analysis complete: {len(relevant_parts.most_relevant_segments)} segments found"
@@ -1139,7 +1144,7 @@ class VideoService:
     @staticmethod
     async def _select_highlight_segments(
         *,
-        video_path: Path,
+        video_path: Path | None,
         transcript: str,
         cached_analysis_json: Optional[str],
         performance_context: Optional[str],
@@ -1153,6 +1158,9 @@ class VideoService:
         save_checkpoint: Callable[[Dict[str, Any]], Awaitable[None]],
         instructions: Optional[str] = None,
         max_clips: Optional[int] = None,
+        transcript_data: dict | None = None,
+        saved_windows: dict[str, dict] | None = None,
+        save_window: Callable[[str, dict], Awaitable[None]] | None = None,
     ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
@@ -1215,6 +1223,7 @@ class VideoService:
                 performance_context=performance_context,
                 clip_length=clip_length,
                 **({"instructions": instructions} if instructions else {}),
+                **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
             )
 
         await save_checkpoint({"analysis": {
@@ -1234,7 +1243,8 @@ class VideoService:
         prepared_segments = checkpoint.get("segments") or checkpoint.get("candidates")
         final_plan = bool(checkpoint.get("segments"))
         segments_json: List[Dict[str, Any]] = list(prepared_segments or [])
-        transcript_data = load_cached_transcript_data(video_path)
+        if transcript_data is None and video_path is not None:
+            transcript_data = load_cached_transcript_data(video_path)
         for segment in ([] if prepared_segments else raw_segments):
             if isinstance(segment, dict):
                 virality = segment.get("virality") or {}
@@ -1345,6 +1355,10 @@ class VideoService:
         plan_cache: Optional[PlanCache] = None,
         outline_cache_key: Optional[str] = None,
         cleanup_settings: Optional[Dict[str, Any]] = None,
+        part_media: Optional[Callable[[], Awaitable[Path]]] = None,
+        part_range: Optional[tuple[int, int]] = None,
+        part_audio: Optional[Callable[[], Awaitable[Path]]] = None,
+        part_highlights: Optional[Callable[[list[dict]], Awaitable[Path | None]]] = None,
     ) -> Dict[str, Any]:
         """
         Complete video processing pipeline.
@@ -1380,9 +1394,22 @@ class VideoService:
                 raise Exception("Task cancelled")
 
             if progress_callback:
-                await progress_callback(10, "Downloading video...", "processing")
+                await progress_callback(10, "Downloading audio..." if part_audio else "Downloading video...", "processing")
 
-            if source_type == "youtube":
+            if part_media:
+                if part_audio:
+                    try:
+                        video_path = await part_audio()
+                        audio_first = True
+                    except DownloadBudgetExceeded:
+                        raise
+                    except Exception as exc:
+                        if should_cancel and await should_cancel():
+                            raise
+                        logger.info("Part audio unavailable; downloading part media (%s)", type(exc).__name__)
+                if video_path is None:
+                    video_path = await part_media()
+            elif source_type == "youtube":
                 job_budget = ByteBudget(
                     getattr(runtime_config, "youtube_download_max_bytes", 2_000_000_000)
                 )
@@ -1505,7 +1532,7 @@ class VideoService:
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
             # Uploads only. YouTube and streams already downloaded above.
-            if source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url):
+            if not part_media and source_type not in {"youtube", "twitch", "kick"} and await upload_needs_remote_copy(url):
                 if progress_callback:
                     await progress_callback(12, "Storing upload...", "processing")
                 await persist_local_upload(url)
@@ -1540,11 +1567,20 @@ class VideoService:
                 and not (load_cached_transcript_data(video_path) or {}).get("words")
             )
             if not transcript or needs_word_timings:
-                transcript = await VideoService.generate_transcript(
-                    video_path,
-                    processing_mode=processing_mode,
-                    source_url=url if source_type == "youtube" else None,
-                )
+                if part_range and source_type == "youtube" and runtime_config.transcription_provider == "youtube_captions":
+                    start, end = part_range
+                    transcript = await run_in_thread(
+                        transcribe_with_youtube_captions, url,
+                        source_range=(start, min(end, start + file_duration)), work_dir=video_path.parent,
+                    )
+                    if not transcript:
+                        raise ValueError("No YouTube caption cues were found within this source range.")
+                else:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        source_url=url if source_type == "youtube" and not part_media else None,
+                    )
                 if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
                     # Never combine new word timings with an old clip plan.
                     await save_checkpoint({
@@ -1660,7 +1696,9 @@ class VideoService:
                     )
                 section_error = None
                 try:
-                    if source_type in {"twitch", "kick"}:
+                    if part_highlights:
+                        video_path = await part_highlights(segments_json)
+                    elif source_type in {"twitch", "kick"}:
                         video_path = await run_stream_download(
                             download_stream_sections, url, segments_json, file_duration, task_id,
                             max_duration=duration_limit, operation=PROCESSING_OPERATION,
@@ -1685,7 +1723,19 @@ class VideoService:
                         raise
                     section_error = exc
 
-                if section_error is not None:
+                if part_highlights:
+                    if video_path is None or section_error is not None:
+                        if section_error is not None:
+                            logger.info("Selected part video unavailable; downloading part media (%s)",
+                                        type(section_error).__name__)
+                        if progress_callback:
+                            await progress_callback(65, DownloadRecovery.FULL_VIDEO.value, "processing")
+                        if should_cancel and await should_cancel():
+                            raise ValueError("Task cancelled")
+                        video_path = await part_media()
+                    part_time_map = await run_in_thread(load_time_map, video_path)
+                    await run_in_thread(copy_transcript_sidecar, audio_path, video_path, part_time_map)
+                elif section_error is not None:
                     if progress_callback:
                         await progress_callback(65, DownloadRecovery.FULL_VIDEO.value, "processing")
                     logger.warning(
@@ -1800,7 +1850,7 @@ class VideoService:
             }
 
         except (Exception, asyncio.CancelledError) as e:
-            if source_type == "youtube" and video_path is not None:
+            if not part_media and source_type == "youtube" and video_path is not None:
                 video_id = get_youtube_video_id(url)
                 if video_id:
                     try:

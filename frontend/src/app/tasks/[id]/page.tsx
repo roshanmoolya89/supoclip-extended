@@ -49,8 +49,10 @@ import {
   Check,
   Clapperboard,
   Clock,
+  Download,
   Edit2,
   ExternalLink,
+  FileText,
   Link2Off,
   Loader2,
   MessageSquareText,
@@ -74,7 +76,6 @@ import { MatrixReviewDialog } from "@/components/app/matrix-review-dialog";
 import { GenerateMoreClipsDialog } from "@/components/app/generate-more-clips-dialog";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { HeroClipView } from "@/components/app/hero-clip-view";
-import { DownloadAllButton } from "@/components/app/download-all-button";
 import { buildRecreateBody, createActionId, isWorkflowErrorCode, WorkflowFailure } from "@/components/app/workflow-failure";
 import { availableWorkflows, useWorkflowsInfo } from "@/components/workflow-picker";
 import { intlLocale } from "@/i18n/config";
@@ -138,6 +139,8 @@ interface TaskDetails extends WorkflowTaskFields {
   progress_message?: string;
   clips_count: number;
   source_duration_seconds?: number | null;
+  batch_id?: string | null;
+  part_index?: number | null;
   created_at: string;
   updated_at: string;
   font_family?: string | null;
@@ -205,6 +208,7 @@ function originalVideoUrl(task: Pick<TaskDetails, "source_type" | "source_url">)
 
 export default function TaskPage() {
   const t = useTranslations("task");
+  const tParts = useTranslations("home.sourceParts");
   const tLibrary = useTranslations("library");
   const tSocial = useTranslations("social");
   const copyText = useCopyText();
@@ -951,8 +955,8 @@ export default function TaskPage() {
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
-      <Link href="/list" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" />{t("back")}
+      <Link href={task?.batch_id ? `/tasks/batches/${task.batch_id}` : "/list"} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="size-3.5" />{task?.batch_id ? tParts("backToBatch") : t("back")}
       </Link>
 
       {task && (
@@ -1207,15 +1211,50 @@ export default function TaskPage() {
                     <span>{t("generateMoreClips")}</span>
                   </Button>
                 )}
-                <DownloadAllButton
-                  label={t("downloadCampaignPackage")}
-                  hint={t("downloadCampaignPackageHint")}
-                  icon={<Package className="size-4" />}
-                  busy={isDownloadingCampaign}
-                  onClick={() => void handleDownloadCampaignPackage()}
-                />
-                <DownloadAllButton label={t("downloadTranscripts")} hint={t("downloadTranscriptsHint")} busy={isDownloadingTranscripts} onClick={() => void handleDownloadAllTranscripts()} />
-                <DownloadAllButton label={t("downloadAll")} hint={t("downloadAllHint")} busy={isDownloadingAll} onClick={() => void handleDownloadAll()} />
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 w-8 p-0"
+                      aria-label={t("moreActions")}
+                      title={t("moreActions")}
+                      data-testid="download-more-actions"
+                    >
+                      {(isDownloadingCampaign || isDownloadingTranscripts || isDownloadingAll) ? (
+                        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                      ) : (
+                        <MoreHorizontal className="size-4" />
+                      )}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuItem
+                      onSelect={() => void handleDownloadCampaignPackage()}
+                      disabled={isDownloadingCampaign}
+                      className="gap-2 cursor-pointer"
+                    >
+                      {isDownloadingCampaign ? <Loader2 className="size-4 animate-spin" /> : <Package className="size-4" />}
+                      <span>{t("downloadCampaignPackage")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => void handleDownloadAllTranscripts()}
+                      disabled={isDownloadingTranscripts}
+                      className="gap-2 cursor-pointer"
+                    >
+                      {isDownloadingTranscripts ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
+                      <span>{t("downloadTranscripts")}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => void handleDownloadAll()}
+                      disabled={isDownloadingAll}
+                      className="gap-2 cursor-pointer"
+                    >
+                      {isDownloadingAll ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+                      <span>{t("downloadAll")}</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 {formatSelect}
               </div>
             </div>

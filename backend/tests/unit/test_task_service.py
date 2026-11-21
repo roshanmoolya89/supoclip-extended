@@ -75,6 +75,7 @@ def build_task_service() -> TaskService:
     service._processing_transaction = lambda _task_id: nullcontext()
     service._task_run_guard = lambda _task_id: nullcontext()
     service.task_repo.get_task_by_id = AsyncMock(return_value={"status": "queued"})
+    service.task_repo.load_source_metadata = AsyncMock(return_value={})
     service.cache_repo.get_cache = AsyncMock(return_value=None)
     service.cache_repo.upsert_cache = AsyncMock()
     service.checkpoint_repo.get = AsyncMock(return_value={})
@@ -237,6 +238,7 @@ async def test_process_task_fails_when_no_clip_segments_are_selected():
 @pytest.mark.asyncio
 async def test_process_task_uses_scale_youtube_duration_allowance(monkeypatch):
     service = build_task_service()
+    service.config.monetization_enabled = True
     service.config.max_video_duration = 5400
     service.config.scale_youtube_max_video_duration = 10800
 
@@ -247,7 +249,11 @@ async def test_process_task_uses_scale_youtube_duration_allowance(monkeypatch):
         async def get_usage_summary(self, _user_id):
             return {"plan": "scale", "subscription_status": "active"}
 
+        async def assert_can_resume_task(self, *_args, **_kwargs):
+            return {}
+
     monkeypatch.setattr(task_service_module, "BillingService", FakeBillingService)
+    monkeypatch.setattr(task_service_module, "generation_allowance_guard", lambda *_args, **_kwargs: nullcontext())
 
     await service.process_task(
         task_id="task-1",

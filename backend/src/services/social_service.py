@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import logging
 import re
 import secrets
@@ -36,6 +37,7 @@ from ..repositories.task_repository import TaskRepository
 from ..runtime_settings import decrypt_setting_value, encrypt_setting_value
 from ..social import (
     PublishRequest,
+    PublishResult,
     SocialProvider,
     SocialProviderError,
     SUPPORTED_PROVIDERS,
@@ -99,6 +101,10 @@ class SocialValidationError(SocialError):
 
 class SocialPlanRequired(SocialError):
     status_code = 402
+
+
+class SocialConflictError(SocialError):
+    status_code = 409
 
 
 class SocialService:
@@ -479,6 +485,9 @@ class SocialService:
         hashtags: Optional[List[str]],
         privacy_level: Optional[str],
         scheduled_for: Optional[str],
+        prevent_conflicts: bool = True,
+        auto_resolve_conflicts: bool = True,
+        conflict_buffer_seconds: int = 300,
     ) -> Dict[str, Any]:
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         if not task or task.get("user_id") != user_id:
@@ -571,6 +580,27 @@ class SocialService:
                 "You can still publish right away."
             )
 
+        if status == "scheduled" and prevent_conflicts and when:
+            buffer = max(60, min(int(conflict_buffer_seconds), 86400))
+            if auto_resolve_conflicts:
+                when = await self.repo.find_next_available_slot(
+                    self.db,
+                    account["id"],
+                    requested_time=when,
+                    min_interval_seconds=buffer,
+                )
+            else:
+                conflicts = await self.repo.get_conflicting_scheduled_posts(
+                    self.db,
+                    account["id"],
+                    target_time=when,
+                    buffer_seconds=buffer,
+                )
+                if conflicts:
+                    raise SocialConflictError(
+                        f"Scheduling conflict: another post is already scheduled for this account within {buffer // 60} minutes."
+                    )
+
         post = await self.repo.create_post(
             self.db,
             user_id=user_id,
@@ -597,25 +627,73 @@ class SocialService:
         )
         return post
 
+    async def check_schedule_conflicts(
+        self,
+        user_id: str,
+        social_account_id: str,
+        scheduled_for: str,
+        buffer_seconds: int = 300,
+    ) -> Dict[str, Any]:
+        """Check whether a requested schedule time collides with existing posts on an account."""
+        account = await self.repo.get_user_account(self.db, user_id, social_account_id)
+        if not account or account.get("revoked_at"):
+            raise SocialNotFound("Connected account not found")
+
+        when = _parse_schedule(scheduled_for)
+        if not when:
+            raise SocialValidationError("Invalid scheduled_for datetime")
+
+        buffer = max(60, min(int(buffer_seconds), 86400))
+        conflicts = await self.repo.get_conflicting_scheduled_posts(
+            self.db,
+            social_account_id,
+            target_time=when,
+            buffer_seconds=buffer,
+        )
+        has_conflict = len(conflicts) > 0
+        suggested_slot = None
+        if has_conflict:
+            slot_dt = await self.repo.find_next_available_slot(
+                self.db,
+                social_account_id,
+                requested_time=when,
+                min_interval_seconds=buffer,
+            )
+            suggested_slot = slot_dt.isoformat()
+
+        return {
+            "has_conflict": has_conflict,
+            "conflicting_posts": conflicts,
+            "suggested_slot": suggested_slot,
+            "buffer_seconds": buffer,
+        }
+
     async def create_posts_batch(
         self,
         user_id: str,
         items: List[Dict[str, Any]],
         *,
         stagger_seconds: int = 0,
+        stagger_mode: str = "per_account",
+        prevent_conflicts: bool = True,
+        auto_resolve_conflicts: bool = True,
+        conflict_buffer_seconds: int = 300,
         task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Publish (or schedule) a batch of clips across accounts.
 
         Never all-or-nothing: each item succeeds or fails independently.
-        Staggers scheduled posts if stagger_seconds is provided.
+        Staggers scheduled posts if stagger_seconds is provided (per-account or global).
+        Prevents collisions against existing scheduled posts.
         Warns or rejects items with unresolved {{mention.*}} placeholders.
         """
         from ..services.social_content.platforms import find_placeholders
+        from collections import defaultdict
 
         accepted: List[Dict[str, Any]] = []
         failed: List[Dict[str, Any]] = []
         scheduled_count = 0
+        account_scheduled_counts: Dict[str, int] = defaultdict(int)
 
         for item in items:
             item_clip_id = str(item.get("clip_id") or "")
@@ -640,15 +718,23 @@ class SocialService:
                     raise SocialValidationError("Task ID could not be determined for clip")
 
                 raw_scheduled_for = item.get("scheduled_for")
-                if raw_scheduled_for and stagger_seconds > 0 and scheduled_count > 0:
+                if raw_scheduled_for:
                     base_dt = _parse_schedule(raw_scheduled_for)
                     if base_dt:
-                        staggered_dt = base_dt + timedelta(seconds=stagger_seconds * scheduled_count)
-                        item_scheduled_for = staggered_dt.isoformat()
+                        count = (
+                            account_scheduled_counts[item_account_id]
+                            if stagger_mode == "per_account"
+                            else scheduled_count
+                        )
+                        if stagger_seconds > 0 and count > 0:
+                            staggered_dt = base_dt + timedelta(seconds=stagger_seconds * count)
+                            item_scheduled_for = staggered_dt.isoformat()
+                        else:
+                            item_scheduled_for = raw_scheduled_for
                     else:
                         item_scheduled_for = raw_scheduled_for
                 else:
-                    item_scheduled_for = raw_scheduled_for
+                    item_scheduled_for = None
 
                 # Check for unresolved placeholders before creating
                 title_text = item.get("title") or ""
@@ -684,9 +770,13 @@ class SocialService:
                     hashtags=item.get("hashtags"),
                     privacy_level=item.get("privacy_level"),
                     scheduled_for=item_scheduled_for,
+                    prevent_conflicts=prevent_conflicts,
+                    auto_resolve_conflicts=auto_resolve_conflicts,
+                    conflict_buffer_seconds=conflict_buffer_seconds,
                 )
                 if post.get("status") == "scheduled":
                     scheduled_count += 1
+                    account_scheduled_counts[item_account_id] += 1
                 accepted.append({
                     "clip_id": item_clip_id,
                     "social_account_id": item_account_id,
@@ -697,7 +787,7 @@ class SocialService:
                     "clip_id": item_clip_id,
                     "social_account_id": item_account_id,
                     "error": str(exc),
-                    "code": getattr(exc, "code", "social_error"),
+                    "code": getattr(exc, "code", "social_error" if getattr(exc, "status_code", None) != 409 else "scheduling_conflict"),
                 })
             except Exception as exc:
                 logger.exception(
@@ -992,10 +1082,9 @@ class SocialService:
         if not result.pending_handle:
             await self._mark_published(post, account, result.external_post_id, result.external_url)
         else:
-            await self.repo.update_post(
+            await self.repo.set_pending_handle(
                 self.db,
                 post_id,
-                status="publishing",
                 pending_handle=result.pending_handle,
             )
             logger.info(
@@ -1110,7 +1199,47 @@ class SocialService:
         try:
             provider = get_provider(post["provider"], self.config)
             access_token = await self._get_valid_access_token(account)
-            result = await self._call_provider(provider.resolve_pending, access_token, handle)
+            if post["provider"] == "instagram":
+                # For Instagram, container status check and final media_publish are two steps.
+                # Claim the lease atomically when status is FINISHED before executing media_publish.
+                status_payload = await self._call_provider(provider.check_container_status, access_token, handle)
+                status_code = status_payload.get("status_code")
+                if status_code == "IN_PROGRESS":
+                    logger.info("Instagram container %s for post %s still in progress", handle, post["id"])
+                    return post
+                if status_code == "FINISHED":
+                    claimed = await self.repo.claim_pending_publish(self.db, post["id"], handle)
+                    if not claimed:
+                        logger.info(
+                            "Instagram container publish for post %s already claimed by another worker; skipping",
+                            post["id"],
+                        )
+                        return await self.repo.get_post(self.db, post["id"]) or post
+                    try:
+                        ig_user_id = account.get("metadata", {}).get("ig_user_id") if account else None
+                        kwargs = {}
+                        if ig_user_id is not None:
+                            try:
+                                if "ig_user_id" in inspect.signature(provider.complete_publish).parameters:
+                                    kwargs["ig_user_id"] = ig_user_id
+                            except (ValueError, TypeError):
+                                pass
+                        result = await self._call_provider(
+                            provider.complete_publish, access_token, handle, **kwargs
+                        )
+                    except Exception:
+                        await self.repo.release_pending_publish_claim(self.db, post["id"])
+                        raise
+                elif status_code == "PUBLISHED":
+                    result = PublishResult(
+                        external_post_id=str(handle),
+                        external_url=None,
+                        raw=status_payload,
+                    )
+                else:
+                    return post
+            else:
+                result = await self._call_provider(provider.resolve_pending, access_token, handle)
         except SocialProviderError as exc:
             if exc.retryable and not exc.reauth and not exc.rejected:
                 logger.warning("Will check pending post %s again: %s", post["id"], exc)
@@ -1235,29 +1364,57 @@ class SocialService:
     # ------------------------------------------------------------------
     # Performance loop
     # ------------------------------------------------------------------
-    async def get_performance_summary(self, user_id: str) -> Dict[str, Any]:
-        by_hook = await self.repo.get_performance_by_hook_type(self.db, user_id)
-        by_provider = await self.repo.get_performance_by_provider(self.db, user_id)
-        by_duration = await self.repo.get_duration_performance(self.db, user_id)
-        top_posts = await self.repo.get_top_posts(self.db, user_id, limit=5)
+    async def get_performance_summary(
+        self, user_id: str, campaign_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        if campaign_id is not None:
+            by_hook = await self.repo.get_performance_by_hook_type(
+                self.db, user_id, campaign_id=campaign_id
+            )
+            by_provider = await self.repo.get_performance_by_provider(
+                self.db, user_id, campaign_id=campaign_id
+            )
+            by_duration = await self.repo.get_duration_performance(
+                self.db, user_id, campaign_id=campaign_id
+            )
+            top_posts = await self.repo.get_top_posts(
+                self.db, user_id, limit=5, campaign_id=campaign_id
+            )
+            by_campaign: List[Dict[str, Any]] = []
+        else:
+            by_hook = await self.repo.get_performance_by_hook_type(self.db, user_id)
+            by_provider = await self.repo.get_performance_by_provider(self.db, user_id)
+            by_duration = await self.repo.get_duration_performance(self.db, user_id)
+            top_posts = await self.repo.get_top_posts(self.db, user_id, limit=5)
+            by_campaign = await self.repo.get_performance_by_campaign(self.db, user_id)
+
         measured = sum(row["posts"] for row in by_hook)
         total = sum(row["posts"] for row in by_provider)
         min_posts = max(1, self.config.social_performance_min_posts)
         return {
+            "campaign_id": campaign_id,
             "total_published": total,
             "measured_posts": measured,
             "by_hook_type": by_hook,
             "by_provider": by_provider,
             "by_duration": by_duration,
+            "by_campaign": by_campaign,
             "top_posts": top_posts,
             "min_posts_for_personalization": min_posts,
             "personalization_active": measured >= min_posts,
         }
 
-    async def get_views_timeseries(self, user_id: str, days: int = 30) -> Dict[str, Any]:
+    async def get_views_timeseries(
+        self, user_id: str, days: int = 30, campaign_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Daily new views for the analytics chart, with every day in the window present."""
         days = max(1, min(int(days), 365))
-        rows = await self.repo.get_daily_new_views(self.db, user_id, days=days)
+        if campaign_id is not None:
+            rows = await self.repo.get_daily_new_views(
+                self.db, user_id, days=days, campaign_id=campaign_id
+            )
+        else:
+            rows = await self.repo.get_daily_new_views(self.db, user_id, days=days)
         today = datetime.now(timezone.utc).date()
         window = [today - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
         by_day: Dict[Any, Dict[str, int]] = {day: {} for day in window}
@@ -1265,6 +1422,7 @@ class SocialService:
             if row["day"] in by_day:
                 by_day[row["day"]][row["provider"]] = row["views"]
         return {
+            "campaign_id": campaign_id,
             "days": [
                 {
                     "date": day.isoformat(),
@@ -1341,6 +1499,8 @@ def _parse_datetime(value: Any) -> Optional[datetime]:
         text = str(value).strip()
         if text.endswith("Z"):
             text = text[:-1] + "+00:00"
+        elif " " in text and "+" not in text and ":" in text:
+            text = re.sub(r" (\d{2}:\d{2})$", r"+\1", text)
         try:
             parsed = datetime.fromisoformat(text)
         except ValueError:

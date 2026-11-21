@@ -245,6 +245,33 @@ async def test_window_failures_are_tolerated_when_another_window_succeeds(monkey
     assert [s.start_time for s in result.most_relevant_segments] == ["00:30"]
 
 
+async def test_checkpointed_windows_retry_only_missing_analysis(monkeypatch):
+    transcript = _transcript(30 * 60)
+    saved = {}
+    failing = True
+    calls = []
+
+    async def analyze(prompt):
+        calls.append(prompt)
+        if failing and "[00:00 - 00:10]" not in prompt:
+            raise ValueError("schema failure")
+        return SimpleNamespace(output=ai.TranscriptAnalysis(
+            most_relevant_segments=[], summary="ok", key_topics=[],
+        ))
+
+    async def save(key, value):
+        saved[key] = value
+
+    monkeypatch.setattr(ai, "get_transcript_agent", lambda *_: SimpleNamespace(run=analyze))
+    with pytest.raises(RuntimeError, match="schema failure"):
+        await ai.get_most_relevant_parts_by_transcript(transcript, saved_windows={}, save_window=save)
+    assert len(calls) == 3 and list(saved) == ["0"]
+    failing = False
+    calls.clear()
+    await ai.get_most_relevant_parts_by_transcript(transcript, saved_windows=dict(saved), save_window=save)
+    assert len(calls) == 2 and set(saved) == {"0", "1", "2"}
+
+
 def test_window_signals_only_include_lines_inside_the_window():
     signals = "\n".join([
         "Deterministic clip-worthiness signals to consider before ranking:",

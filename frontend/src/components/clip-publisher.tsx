@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { AlertCircle, AlertTriangle, Check, Clock, ExternalLink, Loader2, MoreHorizontal, RefreshCw, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, Clock, ExternalLink, Info, Loader2, MoreHorizontal, RefreshCw, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -376,6 +376,7 @@ export function ClipPublishButton({
   const privacyOptionsForAccount = (id: string) => activeConnections.find((c) => c.id === id)?.provider === "tiktok"
     ? accountPrivacy[id]?.levels ?? [] : privacyOptionsFor(providerForAccount(id));
   const privacyReady = pendingConnections.every((connection) => {
+    if (connection.provider === "instagram") return true;
     const level = privacyFor(connection.id);
     return level !== "" && privacyOptionsForAccount(connection.id).includes(level);
   });
@@ -595,7 +596,11 @@ export function ClipPublishButton({
               caption: postCaption,
               hashtags: postHashtags,
               privacy_level: privacyFor(connection.id),
-              ...(when ? { scheduled_for: when } : {}),
+              ...(when ? {
+                scheduled_for: when,
+                prevent_conflicts: true,
+                auto_resolve_conflicts: true,
+              } : {}),
             }),
           });
         } catch {
@@ -810,14 +815,21 @@ export function ClipPublishButton({
                         <Label htmlFor={privacyId}>{selectedConnections.length === 1 ? t("visibilityLabel") : t("visibilityForAccount", { account: `${PROVIDER_LABELS[connection.provider]} · ${connectionLabel(connection)}` })}</Label>
                         {connection.provider === "tiktok" && <Button type="button" variant="ghost" size="sm" disabled={isSubmitting || locked || accountPrivacy[connection.id]?.loading} onClick={() => void loadPrivacyOptions(connection.id, optionsEpoch.current)}>{t("refreshPrivacy")}</Button>}
                       </div>
-                      <Select value={privacyFor(connection.id)} disabled={isSubmitting || locked || privacyOptionsForAccount(connection.id).length === 0} onValueChange={(value) => setPrivacyByAccount((previous) => ({ ...previous, [connection.id]: value as SocialPrivacyLevel }))}>
-                        <SelectTrigger id={privacyId} className="w-full"><SelectValue placeholder={t("chooseVisibility")} /></SelectTrigger>
-                        <SelectContent>
-                          {privacyOptionsForAccount(connection.id).map((option) => (
-                            <SelectItem key={option} value={option}>{t(`privacy.${option}`)}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      {connection.provider === "instagram" ? (
+                        <div id={privacyId} className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                          <Info className="size-3.5 flex-shrink-0" />
+                          <span>{t("instagramVisibilityHint")}</span>
+                        </div>
+                      ) : (
+                        <Select value={privacyFor(connection.id)} disabled={isSubmitting || locked || privacyOptionsForAccount(connection.id).length === 0} onValueChange={(value) => setPrivacyByAccount((previous) => ({ ...previous, [connection.id]: value as SocialPrivacyLevel }))}>
+                          <SelectTrigger id={privacyId} className="w-full"><SelectValue placeholder={t("chooseVisibility")} /></SelectTrigger>
+                          <SelectContent>
+                            {privacyOptionsForAccount(connection.id).map((option) => (
+                              <SelectItem key={option} value={option}>{t(`privacy.${option}`)}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                       {connection.provider === "tiktok" && <p className="text-xs text-muted-foreground">{t("tiktokPrivate")}</p>}
                       {connection.provider === "tiktok" && accountPrivacy[connection.id]?.loading && <p className="text-xs text-muted-foreground">{t("loadingPrivacy")}</p>}
                       {accountPrivacy[connection.id]?.error && <p role="alert" className="text-xs text-destructive">{accountPrivacy[connection.id].error}</p>}

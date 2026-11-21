@@ -1,4 +1,4 @@
-"""yt-dlp downloads through a configurable residential proxy.
+"""yt-dlp downloads with optional residential proxy routing.
 
 Section downloads stay on yt-dlp's native HTTP client. ``--download-sections``
 hands the media URL to ffmpeg, and ffmpeg does not route SOCKS proxies and
@@ -30,6 +30,7 @@ from .media.source_limits import contain_raw_aac
 logger = logging.getLogger(__name__)
 
 YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY = "yt_dlp_proxy"
+_MAX_HLS_PLAYLIST_BYTES = 16_000_000
 _ATTEMPT_LOG_KEYS = (
     "youtube_provider",
     "youtube_video_id",
@@ -370,8 +371,14 @@ def base_proxy_params(task_id: Optional[str] = None, video_id: Optional[str] = N
     country = normalize_country(
         getattr(runtime, "youtube_proxy_country", "") if country is None else country
     )
-    params: dict[str, Any] = {
+    return {
+        **_native_download_params(runtime),
         "proxy": render_proxy_url(runtime.youtube_proxy_url, session, country),
+    }
+
+
+def _native_download_params(runtime) -> dict[str, Any]:
+    params: dict[str, Any] = {
         # yt-dlp treats 0.0.0.0 as "force IPv4" (the -4 flag).
         "source_address": "0.0.0.0",
         "socket_timeout": 30,
@@ -424,9 +431,13 @@ def download_options(
     seen: Optional[dict[str, int]] = None,
     session_id: Optional[str] = None,
     country: Optional[str] = None,
+    direct: bool = False,
 ) -> dict[str, Any]:
     """Options for a native yt-dlp download. Never sets ``download_ranges``."""
-    options = base_proxy_params(task_id, video_id, session_id=session_id, country=country)
+    if direct:
+        options = {**_native_download_params(get_config()), "noprogress": True}
+    else:
+        options = base_proxy_params(task_id, video_id, session_id=session_id, country=country)
     options["_youtube_deadline"] = time.monotonic() + max(
         30, getattr(get_config(), "youtube_proxy_timeout_seconds", 300)
     )
@@ -1012,17 +1023,17 @@ def expand_hls_format(fmt: dict, options: dict, budget: ByteBudget, duration: fl
             response = ydl.urlopen(Request(address, headers=fmt.get("http_headers") or {}))
             try:
                 base_url = _hls_url(address, response.url)
-                payload = response.read(4_000_001)
+                payload = response.read(_MAX_HLS_PLAYLIST_BYTES + 1)
             finally:
                 response.close()
         budget.add(len(payload))
-        if len(payload) > 4_000_000:
+        if len(payload) > _MAX_HLS_PLAYLIST_BYTES:
             raise PartialDownloadUnavailable("HLS playlist exceeds its size limit")
         fragments = parse_hls_fragments(payload.decode("utf-8"), base_url, duration)
     except (DownloadBudgetExceeded, DownloadDeadlineExceeded, PartialDownloadUnavailable):
         raise
     except Exception:
-        raise YouTubeDownloadError("Could not fetch the HLS media playlist through the proxy") from None
+        raise YouTubeDownloadError("Could not fetch the YouTube HLS media playlist") from None
     return dict(fmt, fragments=fragments)
 
 
@@ -1346,6 +1357,42 @@ def _download_audio_attempt(
         raise
 
 
+def download_audio_section(
+    url: str,
+    video_id: str,
+    start: float,
+    end: float,
+    dest_stem: Path,
+    *,
+    task_id: str,
+    budget: ByteBudget,
+) -> tuple[Path, float, float]:
+    """Fetch audio fragments for one window without requesting picture data."""
+    def attempt(options):
+        info = extract_video_info(url, options)
+        formats = info.get("formats") or []
+        fmt = pick_audio_format(formats, modest=False, source_language=_video_language(info))
+        if not fmt:
+            raise PartialDownloadUnavailable("No timed audio format is available")
+        duration = info.get("duration") or 0
+        fmt = expand_hls_format(fmt, options, budget, duration)
+        window = select_window(fmt, start, min(end, duration) if duration else end)
+        if not window:
+            raise PartialDownloadUnavailable("Selected audio has no timed fragments")
+        fragments, media_start, media_end = window
+        before = budget.snapshot()
+        path = native_download_format(options, url, video_id, fmt, dest_stem, fragments)
+        _account_file(path, budget, before)
+        return path, media_start, media_end
+
+    if not proxy_configured():
+        return attempt(download_options(task_id, video_id, budget, direct=True))
+    return _with_proxy_retry(
+        attempt, task_id=task_id, video_id=video_id, budget=budget,
+        cleanup=lambda: _discard_output(dest_stem),
+    )
+
+
 def download_section_file(
     url: str,
     video_id: str,
@@ -1356,13 +1403,21 @@ def download_section_file(
     task_id: Optional[str] = None,
     budget: Optional[ByteBudget] = None,
     fallback: Optional[str] = None,
+    direct: bool = False,
 ) -> tuple[Path, float, float]:
     counter = budget or ByteBudget(get_config().youtube_download_max_bytes)
-    return _with_proxy_retry(
-        lambda options: _download_section_attempt(
+
+    def attempt(options):
+        return _download_section_attempt(
             url, video_id, start, end, dest, task_id=task_id, budget=counter,
             fallback=fallback, options=options,
-        ),
+            provider="yt_dlp" if direct else YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+        )
+
+    if direct:
+        return attempt(download_options(task_id, video_id, counter, direct=True))
+    return _with_proxy_retry(
+        attempt,
         task_id=task_id, video_id=video_id, budget=counter,
         cleanup=lambda: dest.unlink(missing_ok=True),
     )
@@ -1379,6 +1434,7 @@ def _download_section_attempt(
     budget: ByteBudget,
     fallback: Optional[str],
     options: dict[str, Any],
+    provider: str = YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
 ) -> tuple[Path, float, float]:
     """Download one time window. Returns the file and its original-timeline bounds.
 
@@ -1437,7 +1493,7 @@ def _download_section_attempt(
         _account_file(dest, counter, before_media)
         nbytes = counter.snapshot() - before
         log_youtube_attempt(
-            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            provider=provider,
             video_id=video_id,
             kind="section",
             outcome="success",
@@ -1448,7 +1504,7 @@ def _download_section_attempt(
         return dest, media_start, media_end
     except Exception as exc:
         log_youtube_attempt(
-            provider=YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
+            provider=provider,
             video_id=video_id,
             kind="section",
             outcome="failure",

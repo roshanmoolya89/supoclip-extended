@@ -15,12 +15,15 @@ Metrics: ``/{media_id}?fields=like_count,comments_count`` plus
 from __future__ import annotations
 
 import logging
+import os
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, Optional
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from ..config import Config, get_config
+from ..media.ffmpeg import ffprobe_duration, ffprobe_video_size
 from .base import (
     DEFAULT_HTTP_TIMEOUT,
     AccountProfile,
@@ -42,9 +45,15 @@ SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_BASE = "https://graph.instagram.com"
 GRAPH_API = f"{GRAPH_BASE}/{API_VERSION}"
 
+# Meta / Unified Login constants
+FB_DIALOG_OAUTH_URL = f"https://www.facebook.com/{API_VERSION}/dialog/oauth"
+FB_GRAPH_BASE = "https://graph.facebook.com"
+FB_GRAPH_API = f"{FB_GRAPH_BASE}/{API_VERSION}"
+FB_TOKEN_URL = f"{FB_GRAPH_API}/oauth/access_token"
+
 SCOPES = (
     "instagram_business_basic",
-    "instagram_business_content_publish",
+    "instagram_business_content_publishing",
     "instagram_business_manage_insights",
 )
 
@@ -58,11 +67,68 @@ INSIGHT_METRIC_SETS = (
 )
 
 
+def validate_instagram_video(file_path: str) -> None:
+    """Validate video specifications for Instagram Reels before initiating container creation.
+
+    Confirmed Meta specifications for Instagram Reels via Graph API:
+    - File exists and is non-empty.
+    - Max file size: 1 GB (1,073,741,824 bytes).
+    - Duration: between 3.0 seconds and 900.0 seconds (15 minutes).
+    - Dimensions: width >= 500 px.
+    - Aspect ratio: between 0.01:1 and 10:1 (9:16 recommended).
+    - Video stream: must contain a valid video stream.
+    - Audio: optional (audio-less clips allowed).
+    """
+    path = Path(file_path)
+    if not path.is_file():
+        raise SocialProviderError(f"Video file not found: {file_path}")
+
+    file_size = path.stat().st_size
+    if file_size == 0:
+        raise SocialProviderError("Video file is empty.")
+    if file_size > 1024 * 1024 * 1024:
+        raise SocialProviderError(
+            f"Video file size ({file_size / (1024 * 1024):.1f} MB) exceeds Instagram's 1 GB limit."
+        )
+
+    try:
+        duration = ffprobe_duration(path)
+    except Exception as exc:
+        raise SocialProviderError(f"Could not inspect video duration for Instagram: {exc}") from exc
+
+    if duration < 3.0:
+        raise SocialProviderError(
+            f"Instagram Reels must be at least 3 seconds long (got {duration:.1f}s)."
+        )
+    if duration > 900.0:
+        raise SocialProviderError(
+            f"Instagram Reels must not exceed 15 minutes (got {duration:.1f}s)."
+        )
+
+    try:
+        width, height = ffprobe_video_size(path)
+    except Exception as exc:
+        raise SocialProviderError(f"Could not inspect video dimensions for Instagram: {exc}") from exc
+
+    if width < 500:
+        raise SocialProviderError(
+            f"Instagram Reels require a minimum width of 500px (got {width}px)."
+        )
+    if height <= 0:
+        raise SocialProviderError(f"Invalid video height: {height}px.")
+
+    ratio = width / height
+    if ratio < 0.01 or ratio > 10.0:
+        raise SocialProviderError(
+            f"Instagram Reels aspect ratio must be between 0.01:1 and 10:1 (got {ratio:.2f})."
+        )
+
+
 class InstagramProvider(SocialProvider):
     name = "instagram"
     display_name = "Instagram Reels"
     supported_privacy_levels = ("public",)
-    needs_local_file = False
+    needs_local_file = True
 
     def __init__(self, config: Optional[Config] = None, session=None, sleep=time.sleep):
         super().__init__(session)
@@ -73,10 +139,44 @@ class InstagramProvider(SocialProvider):
     def is_configured(self) -> bool:
         return bool(self.config.instagram_app_id and self.config.instagram_app_secret)
 
+    @property
+    def is_unified_login(self) -> bool:
+        return bool(
+            getattr(self.config, "instagram_config_id", None)
+            or getattr(self.config, "instagram_oauth_uri", None)
+        )
+
+    @property
+    def graph_api_base(self) -> str:
+        return FB_GRAPH_API if self.is_unified_login else GRAPH_API
+
     # -- OAuth ----------------------------------------------------------
     def build_authorize_url(
         self, *, state: str, redirect_uri: str, code_challenge: Optional[str] = None
     ) -> str:
+        if self.is_unified_login:
+            if getattr(self.config, "instagram_oauth_uri", None):
+                parsed = urlparse(self.config.instagram_oauth_uri)
+                params = parse_qs(parsed.query)
+                flat_params = {k: v[-1] for k, v in params.items()}
+                flat_params["client_id"] = self.config.instagram_app_id or flat_params.get("client_id", "")
+                if getattr(self.config, "instagram_config_id", None):
+                    flat_params["config_id"] = self.config.instagram_config_id
+                flat_params["redirect_uri"] = redirect_uri
+                flat_params["state"] = state
+                flat_params["response_type"] = "code"
+                base = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+                return f"{base}?{urlencode(flat_params)}"
+
+            params = {
+                "client_id": self.config.instagram_app_id,
+                "config_id": self.config.instagram_config_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "state": state,
+            }
+            return f"{FB_DIALOG_OAUTH_URL}?{urlencode(params)}"
+
         params = {
             "client_id": self.config.instagram_app_id,
             "redirect_uri": redirect_uri,
@@ -89,8 +189,45 @@ class InstagramProvider(SocialProvider):
     def exchange_code(
         self, *, code: str, redirect_uri: str, code_verifier: Optional[str] = None
     ) -> OAuthTokens:
-        # Instagram appends "#_" to the code in some redirects.
+        # Instagram/Facebook appends "#_" to the code in some redirects.
         code = code.split("#")[0]
+        if self.is_unified_login:
+            response = self.http.get(
+                FB_TOKEN_URL,
+                params={
+                    "client_id": self.config.instagram_app_id,
+                    "client_secret": self.config.instagram_app_secret,
+                    "redirect_uri": redirect_uri,
+                    "code": code,
+                },
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
+            if response.status_code >= 400:
+                raise SocialProviderError(
+                    f"Meta token exchange failed: {self._extract_error(response)}"
+                )
+            payload = response.json()
+            short_token = payload.get("access_token")
+            if not short_token:
+                raise SocialProviderError("Meta did not return an access token")
+
+            long_response = self.http.get(
+                FB_TOKEN_URL,
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": self.config.instagram_app_id,
+                    "client_secret": self.config.instagram_app_secret,
+                    "fb_exchange_token": short_token,
+                },
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
+            if long_response.status_code < 400:
+                tokens = self._parse_long_lived(long_response.json())
+            else:
+                tokens = self._parse_long_lived(payload)
+            tokens.raw["unified_login"] = True
+            return tokens
+
         response = self.http.post(
             SHORT_TOKEN_URL,
             data={
@@ -132,6 +269,26 @@ class InstagramProvider(SocialProvider):
         return tokens
 
     def refresh_tokens(self, refresh_token: str) -> OAuthTokens:
+        if self.is_unified_login:
+            response = self.http.get(
+                FB_TOKEN_URL,
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": self.config.instagram_app_id,
+                    "client_secret": self.config.instagram_app_secret,
+                    "fb_exchange_token": refresh_token,
+                },
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
+            if response.status_code >= 400:
+                raise SocialProviderError(
+                    f"Meta token refresh failed: {self._extract_error(response)}",
+                    reauth=True,
+                )
+            tokens = self._parse_long_lived(response.json())
+            tokens.raw["unified_login"] = True
+            return tokens
+
         # Long-lived Instagram tokens refresh themselves; the "refresh token"
         # we store is simply the current long-lived token.
         response = self.http.get(
@@ -167,6 +324,62 @@ class InstagramProvider(SocialProvider):
     # no-op; disconnecting still deletes the stored token.
 
     def fetch_profile(self, access_token: str) -> AccountProfile:
+        if self.is_unified_login:
+            ig_account = None
+            try:
+                assigned_resp = self.http.get(
+                    f"{FB_GRAPH_API}/me/assigned_instagram_accounts",
+                    params={"fields": "id,username,name,profile_picture_url"},
+                    headers=self._auth_headers(access_token),
+                    timeout=DEFAULT_HTTP_TIMEOUT,
+                )
+                if assigned_resp.status_code == 200:
+                    data = assigned_resp.json().get("data") or []
+                    ig_account = next((account for account in data if account.get("id")), None)
+            except Exception:
+                pass
+
+            if not ig_account:
+                try:
+                    pages_resp = self.http.get(
+                        f"{FB_GRAPH_API}/me/accounts",
+                        params={"fields": "id,name,instagram_business_account{id,username,name,profile_picture_url}"},
+                        headers=self._auth_headers(access_token),
+                        timeout=DEFAULT_HTTP_TIMEOUT,
+                    )
+                    if pages_resp.status_code == 200:
+                        for page in pages_resp.json().get("data") or []:
+                            iba = page.get("instagram_business_account")
+                            if iba and iba.get("id"):
+                                ig_account = iba
+                                break
+                except Exception:
+                    pass
+
+            if not ig_account:
+                raise SocialProviderError(
+                    "No Instagram professional (Business or Creator) account found for this login. "
+                    "Ensure your Instagram account is a Business or Creator account and added to your "
+                    "Meta Business portfolio or Facebook Page."
+                )
+
+            ig_id = str(ig_account["id"])
+            username = ig_account.get("username")
+            display_name = ig_account.get("name") or username or f"Instagram ({ig_id})"
+            avatar_url = ig_account.get("profile_picture_url")
+
+            return AccountProfile(
+                external_account_id=ig_id,
+                display_name=display_name,
+                username=username,
+                avatar_url=avatar_url,
+                metadata={
+                    "ig_user_id": ig_id,
+                    "unified_login": True,
+                    "app_scoped_id": ig_id,
+                },
+            )
+
         response = self.http.get(
             f"{GRAPH_API}/me",
             params={"fields": "id,user_id,username,name,profile_picture_url,account_type"},
@@ -203,10 +416,16 @@ class InstagramProvider(SocialProvider):
                 "Instagram needs a publicly reachable video URL. Set NEXT_PUBLIC_APP_URL "
                 "(or SOCIAL_PUBLIC_MEDIA_BASE_URL) to a URL Instagram can fetch."
             )
+        if request.file_path and os.path.isfile(request.file_path):
+            validate_instagram_video(request.file_path)
         caption = build_caption(request.caption or request.title, request.hashtags, CAPTION_MAX_LENGTH)
 
+        target = "me"
+        if self.is_unified_login:
+            target = request.account_metadata.get("ig_user_id") or "me"
+
         create_response = self.http.post(
-            f"{GRAPH_API}/me/media",
+            f"{self.graph_api_base}/{target}/media",
             data={
                 "media_type": "REELS",
                 "video_url": request.public_media_url,
@@ -221,13 +440,54 @@ class InstagramProvider(SocialProvider):
         if not container_id:
             raise SocialProviderError("Instagram did not return a media container id")
 
-        self._wait_for_container(access_token, container_id)
+        return PublishResult(
+            external_post_id=None,
+            external_url=None,
+            pending_handle=str(container_id),
+            raw={"container_id": str(container_id), "ig_user_id": target},
+        )
 
-        # The container is harmless until published; media_publish may create
-        # the reel even if its response is lost.
+    def check_container_status(self, access_token: str, container_id: str) -> Dict[str, Any]:
+        response = self.http.get(
+            f"{self.graph_api_base}/{container_id}",
+            params={"fields": "status_code,status"},
+            headers=self._auth_headers(access_token),
+            timeout=DEFAULT_HTTP_TIMEOUT,
+        )
+        self._raise_for_status(response, "check the Instagram media container")
+        payload = response.json()
+        status_code = payload.get("status_code")
+        if status_code in {"ERROR", "EXPIRED"}:
+            raise SocialProviderError(
+                f"Instagram could not process the video: {payload.get('status') or status_code}",
+                rejected=True,
+            )
+        return payload
+
+    def complete_publish(
+        self, access_token: str, container_id: str, ig_user_id: Optional[str] = None
+    ) -> PublishResult:
         with ambiguous_outcome("publish the Instagram reel"):
+            target = "me"
+            if self.is_unified_login:
+                target = ig_user_id or "me"
+                if target == "me":
+                    try:
+                        owner_resp = self.http.get(
+                            f"{self.graph_api_base}/{container_id}",
+                            params={"fields": "owner"},
+                            headers=self._auth_headers(access_token),
+                            timeout=DEFAULT_HTTP_TIMEOUT,
+                        )
+                        if owner_resp.status_code == 200:
+                            owner_id = owner_resp.json().get("owner", {}).get("id")
+                            if owner_id:
+                                target = owner_id
+                    except Exception:
+                        pass
+
             publish_response = self.http.post(
-                f"{GRAPH_API}/me/media_publish",
+                f"{self.graph_api_base}/{target}/media_publish",
                 data={"creation_id": container_id},
                 headers=self._auth_headers(access_token),
                 timeout=DEFAULT_HTTP_TIMEOUT,
@@ -240,7 +500,7 @@ class InstagramProvider(SocialProvider):
         permalink = None
         try:
             link_response = self.http.get(
-                f"{GRAPH_API}/{media_id}",
+                f"{self.graph_api_base}/{media_id}",
                 params={"fields": "permalink"},
                 headers=self._auth_headers(access_token),
                 timeout=DEFAULT_HTTP_TIMEOUT,
@@ -253,39 +513,30 @@ class InstagramProvider(SocialProvider):
         return PublishResult(
             external_post_id=str(media_id),
             external_url=permalink,
-            raw={"container_id": container_id},
+            raw={"container_id": container_id, "media_id": str(media_id)},
         )
 
-    def _wait_for_container(self, access_token: str, container_id: str) -> None:
-        deadline = time.monotonic() + CONTAINER_POLL_TIMEOUT_SECONDS
-        while True:
-            response = self.http.get(
-                f"{GRAPH_API}/{container_id}",
-                params={"fields": "status_code,status"},
-                headers=self._auth_headers(access_token),
-                timeout=DEFAULT_HTTP_TIMEOUT,
+    def resolve_pending(
+        self, access_token: str, pending_handle: str
+    ) -> Optional[PublishResult]:
+        payload = self.check_container_status(access_token, pending_handle)
+        status_code = payload.get("status_code")
+        if status_code == "FINISHED":
+            return self.complete_publish(access_token, pending_handle)
+        if status_code == "PUBLISHED":
+            return PublishResult(
+                external_post_id=str(pending_handle),
+                external_url=None,
+                raw=payload,
             )
-            self._raise_for_status(response, "check the Instagram media container")
-            payload = response.json()
-            status_code = payload.get("status_code")
-            if status_code == "FINISHED":
-                return
-            if status_code in {"ERROR", "EXPIRED"}:
-                raise SocialProviderError(
-                    f"Instagram could not process the video: {payload.get('status') or status_code}"
-                )
-            if time.monotonic() > deadline:
-                raise SocialProviderError(
-                    "Timed out waiting for Instagram to process the video", retryable=True
-                )
-            self._sleep(CONTAINER_POLL_INTERVAL_SECONDS)
+        return None
 
     # -- analytics ------------------------------------------------------
     def fetch_metrics(
         self, access_token: str, external_post_id: str, account_metadata: Dict[str, Any]
     ) -> PostMetrics:
         response = self.http.get(
-            f"{GRAPH_API}/{external_post_id}",
+            f"{self.graph_api_base}/{external_post_id}",
             params={"fields": "like_count,comments_count,permalink"},
             headers=self._auth_headers(access_token),
             timeout=DEFAULT_HTTP_TIMEOUT,
@@ -300,7 +551,7 @@ class InstagramProvider(SocialProvider):
 
         for metric_set in INSIGHT_METRIC_SETS:
             insight_response = self.http.get(
-                f"{GRAPH_API}/{external_post_id}/insights",
+                f"{self.graph_api_base}/{external_post_id}/insights",
                 params={"metric": metric_set},
                 headers=self._auth_headers(access_token),
                 timeout=DEFAULT_HTTP_TIMEOUT,
@@ -338,7 +589,12 @@ class InstagramProvider(SocialProvider):
                 f"Instagram rejected the credentials while trying to {action}: {message}",
                 reauth=True,
             )
-        retryable = response.status_code >= 500 or "(4)" in message or "(17)" in message or "(32)" in message
+        if "(80002)" in message or "(4)" in message or "(17)" in message or "(32)" in message or "rate limit" in lowered:
+            raise SocialProviderError(
+                f"Instagram rate limit reached while trying to {action}: {message}",
+                retryable=True,
+            )
+        retryable = response.status_code >= 500
         raise SocialProviderError(f"Failed to {action}: {message}", retryable=retryable)
 
 

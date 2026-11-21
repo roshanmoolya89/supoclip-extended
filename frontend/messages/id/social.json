@@ -63,6 +63,7 @@
   "hashtags": "Hashtag",
   "hashtagsPlaceholder": "podcast, clips, shorts",
   "visibilityLabel": "Visibilitas",
+  "instagramVisibilityHint": "Mengikuti visibilitas akun Instagram",
   "tiktokPrivate": "TikTok memeriksa opsi visibilitas yang diizinkan akun terhubungmu.",
   "scheduleLater": "Jadwalkan untuk nanti",
   "scheduleHint": "Publikasikan pada waktu tertentu.",
@@ -153,5 +154,12 @@
   "copiedPost": "Takarir & tagar disalin ke papan klip",
   "copiedHashtags": "Tagar disalin ke papan klip",
   "noCaptionsYet": "Belum ada takarir yang dibuat untuk klip ini.",
-  "captionSuccess": "Takarir berhasil dibuat."
+  "captionSuccess": "Takarir berhasil dibuat.",
+  "staggerMode": "Mode penundaan",
+  "staggerPerAccount": "Per akun",
+  "staggerGlobal": "Urutan global",
+  "staggerPerAccountDesc": "Setiap akun dimulai pada waktu dasar dan menjeda klip berikutnya",
+  "staggerGlobalDesc": "Menjeda semua postingan secara berurutan di semua akun",
+  "conflictPrevention": "Cegah bentrok jadwal",
+  "conflictAutoResolved": "Otomatis memundurkan postingan jika sudah ada postingan lain yang dijadwalkan"
 }

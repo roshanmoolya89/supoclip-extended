@@ -34,11 +34,14 @@ import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
 import { useBillingSummary } from "@/hooks/use-billing-summary";
+import { useSourcePreflight } from "@/hooks/use-source-preflight";
 import { billingPlanMessageKey } from "@/lib/billing-plans";
 import { hasPaidAccess } from "@/lib/subscription-status";
 import { trackEvent } from "@/lib/analytics";
 import { track } from "@/lib/datafast";
 import { taskPathFromCreate } from "@/lib/task-create";
+import { sourceChoices, sourceClock, type SourceChoices } from "@/lib/source-parts";
+import { SourceRangeDialog } from "@/components/source-range-dialog";
 import { formatSupportMessage, parseApiError, type ApiErrorInfo } from "@/lib/api-error";
 import type { Campaign } from "@/lib/campaigns";
 import { buildFontOptionsPayload, FONT_TEMPLATE_DEFAULT_VALUE, savedCaptionDefaults, STOCK_FONT_DEFAULTS } from "@/lib/font-options";
@@ -146,6 +149,9 @@ export default function HomeApp() {
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rangePrompt, setRangePrompt] = useState<{ choices: SourceChoices; payload: Record<string, unknown> } | null>(null);
+  const [uploadChoices, setUploadChoices] = useState<SourceChoices | null>(null);
+  const uploadedSource = useRef<{ file: File; url: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const { data: session, isPending } = useSession();
@@ -251,7 +257,11 @@ export default function HomeApp() {
   }, []);
   const youtubeThumbnailUrl = sourceType === "youtube" ? getYouTubeThumbnailUrl(url) : null;
   // Brand mark of the pasted link; a neutral link icon until it is recognised.
-  const urlSource = url.trim() ? validateVideoSourceUrl(url).source : undefined;
+  const urlSource = validateVideoSourceUrl(url).source;
+  const { check: sourceCheck, checkNow: checkSourceNow } = useSourcePreflight(!file && urlSource ? url.trim() : null, session?.user?.id);
+  const verifiedSource = sourceCheck?.status === "verified" ? sourceCheck.source : null;
+  const verifiedChoices = file ? uploadChoices : sourceChoices(verifiedSource);
+  const verifiedSeconds = verifiedSource?.source_duration_seconds ?? uploadChoices?.source_duration_seconds;
   const uploadLimitBytes = billingSummary?.max_upload_bytes && billingSummary.max_upload_bytes > 0
     ? billingSummary.max_upload_bytes
     : maxVideoUploadBytes();
@@ -445,6 +455,8 @@ export default function HomeApp() {
     }
     setError(null);
     setFile(next);
+    setUploadChoices(null);
+    uploadedSource.current = null;
     // The length is only used for a hint, so it is read in the background.
     durationFile.current = next;
     setSourceSeconds(null);
@@ -547,9 +559,13 @@ export default function HomeApp() {
     }
     if (pastedIntoUrl.current) {
       pastedIntoUrl.current = false;
-      rescueSource(value, base);
+      checkLinkNow(rescueSource(value, base)?.url);
     }
   };
+
+  function checkLinkNow(value?: string) {
+    if (value && validateVideoSourceUrl(value).source) checkSourceNow(value.trim());
+  }
 
   const moveToInstructions = () => {
     if (rescue?.kind !== "notALink") return;
@@ -794,10 +810,12 @@ export default function HomeApp() {
   const partsProblem = activeWorkflow === "series" && typeof partCount === "number" && maxPartsThatFit !== null && partCount > maxPartsThatFit
     ? maxPartsThatFit < 2 ? t("workflowErrors.SOURCE_TOO_SHORT_FOR_SERIES") : t("workflowErrors.TOO_MANY_PARTS", { max_parts: maxPartsThatFit })
     : null;
+  const submitDisabled = !hasSource || isLoading || lengthLoading || awaitingWorkflows || topicProblem !== null
+    || instructionsTooLong || advancedProblem !== null;
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!hasSource || isLoading || lengthLoading || !session?.user?.id || awaitingWorkflows) return;
+    if (!hasSource || isLoading || rangePrompt || lengthLoading || !session?.user?.id || awaitingWorkflows) return;
     // Clicking Generate first blurs the link box; if that blur just held a request back, let the user see it.
     if (heldAt.current > 0 && performance.now() - heldAt.current < 800) return;
     let sourceUrl = url;
@@ -852,8 +870,13 @@ export default function HomeApp() {
       const normalizedFilteredWords = filteredWords.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
 
       if (sourceType === "upload" && file) {
-        setStatusMessage(t("status.uploading"));
-        videoUrl = await uploadVideoFile(file, uploadLimitBytes);
+        if (uploadedSource.current?.file === file) {
+          videoUrl = uploadedSource.current.url;
+        } else {
+          setStatusMessage(t("status.uploading"));
+          videoUrl = await uploadVideoFile(file, uploadLimitBytes);
+          uploadedSource.current = { file, url: videoUrl };
+        }
       }
 
       const request: Record<string, unknown> = {
@@ -884,6 +907,12 @@ export default function HomeApp() {
       if (Object.keys(options).length > 0) request.workflow_options = options;
       if (sentInstructions) request.instructions = sentInstructions;
 
+      if (verifiedChoices && (sourceType === "upload" || videoUrl === url.trim())) {
+        setRangePrompt({ choices: verifiedChoices, payload: request });
+        setIsLoading(false);
+        return;
+      }
+
       setStatusMessage(sourceType === "youtube" ? t("status.checkingLength") : t("status.starting"));
       const startResponse = await fetch("/api/tasks/create", {
         method: "POST",
@@ -893,6 +922,15 @@ export default function HomeApp() {
 
       if (!startResponse.ok) {
         const info = await parseApiError(startResponse, t("errors.api", { status: startResponse.status }));
+        if (sourceType === "upload" && info.code === "VIDEO_METADATA_UNAVAILABLE") uploadedSource.current = null;
+        const choices = info.code === "SOURCE_RANGE_REQUIRED" ? sourceChoices(info.detail) : null;
+        if (choices) {
+          if (sourceType === "upload") setUploadChoices(choices);
+          setRangePrompt({ choices, payload: request });
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
         const upgradeForError = upgradeReasonForError(info.code, info.detail, upgradeState?.nextPlan?.youtubeMaxMinutes);
         if (upgradeForError) {
           openUpgrade(upgradeForError);
@@ -943,7 +981,7 @@ export default function HomeApp() {
     );
   }
 
-  const limitNote = billingSummary?.max_youtube_duration_seconds
+  const limitNote = billingSummary?.monetization_enabled && billingSummary.max_youtube_duration_seconds
     ? t("limitNote", {
         plan: tCommon(`plans.${billingPlanMessageKey(billingSummary.plan)}`),
         minutes: billingSummary.max_youtube_duration_seconds / 60,
@@ -1026,7 +1064,7 @@ export default function HomeApp() {
               type="file"
               accept="video/*"
               ref={fileInputRef}
-              aria-describedby="source-limits"
+              aria-describedby="source-limits source-check"
               onChange={(event) => attachFile(event.target.files?.[0] ?? null)}
               disabled={controlsDisabled}
               className="hidden"
@@ -1067,7 +1105,7 @@ export default function HomeApp() {
                       autoFocus
                       autoComplete="off"
                       placeholder={t("urlPlaceholder")}
-                      aria-describedby="source-limits"
+                      aria-describedby="source-limits source-check"
                       value={url}
                       onPaste={() => {
                         pastedIntoUrl.current = true;
@@ -1075,13 +1113,47 @@ export default function HomeApp() {
                         requestAnimationFrame(() => { pastedIntoUrl.current = false; });
                       }}
                       onChange={(e) => changeUrl(e.target.value)}
-                      onBlur={(e) => { rescueSource(e.target.value); }}
+                      onBlur={(e) => { checkLinkNow(rescueSource(e.target.value)?.url); }}
                       onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void handleSubmit(); }}
                       disabled={controlsDisabled}
                       className="h-11 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
                     />
                   </div>
                 </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-xs sm:px-4">
+              <div id="source-check" role="status" className={cn(
+                "text-muted-foreground",
+                sourceCheck?.status === "error" && "text-destructive",
+                (sourceCheck || uploadChoices || (file && sourceSeconds !== null)) && "pb-2",
+              )}>
+                {file && sourceSeconds !== null && verifiedSeconds === undefined && t("sourceParts.estimatedDuration", { duration: sourceClock(Math.ceil(sourceSeconds)) })}
+                {sourceCheck?.status === "checking" && t("sourceParts.checkingDuration")}
+                {sourceCheck?.status === "error" && (sourceCheck.message || t("sourceParts.checkFailed"))}
+                {verifiedSeconds !== undefined && (
+                  <>
+                    <p>{t("sourceParts.verifiedDuration", { duration: sourceClock(verifiedSeconds) })}</p>
+                    {verifiedChoices?.part_size_options_seconds.map((seconds) => (
+                      <p key={seconds}>{t("sourceParts.splitEstimate", {
+                        count: Math.ceil(verifiedChoices.source_duration_seconds / seconds),
+                        minutes: seconds / 60,
+                      })}</p>
+                    ))}
+                    {verifiedSource?.requires_range && !verifiedChoices && <p>{t("sourceParts.rangeUnavailable")}</p>}
+                  </>
+                )}
+              </div>
+              {sourceCheck?.status === "error" && sourceCheck.retryable && (
+                <Button type="button" variant="link" size="sm" className="h-auto px-0 pb-2" disabled={isLoading} onClick={() => checkSourceNow(url.trim(), true)}>
+                  {t("sourceParts.retryCheck")}
+                </Button>
+              )}
+              {verifiedChoices && (
+                <Button type="submit" variant="link" size="sm" className="h-auto px-0 pb-2" disabled={submitDisabled}>
+                  {t("sourceParts.chooseProcessing")}
+                </Button>
               )}
             </div>
 
@@ -1511,7 +1583,7 @@ export default function HomeApp() {
                   type="submit"
                   size="icon"
                   aria-label={t(`generateByWorkflow.${activeWorkflow}`)}
-                  disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
+                  disabled={submitDisabled}
                   className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 >
                   {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
@@ -1567,6 +1639,7 @@ export default function HomeApp() {
         billing={billingSummary}
         source="home"
       />
+      {rangePrompt && <SourceRangeDialog {...rangePrompt} onClose={() => setRangePrompt(null)} />}
     </AppShell>
   );
 }

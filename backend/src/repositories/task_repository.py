@@ -41,6 +41,7 @@ class TaskRepository:
         workflow_options: Optional[Dict[str, Any]] = None,
         campaign_id: Optional[str] = None,
         idempotency: Optional[tuple[str, str]] = None,
+        commit: bool = True,
     ) -> str:
         """Create a new task and return its ID.
 
@@ -110,7 +111,8 @@ class TaskRepository:
             if idempotency and not await claim_key(db, user_id, idempotency[0], idempotency[1], task_id):
                 raise TaskIdempotencyReplay()
             # The task, its charge and its key become visible together, before enqueueing.
-            await commit_unless_editing(db)
+            if commit:
+                await commit_unless_editing(db)
         except Exception:
             await db.rollback()
             raise
@@ -211,6 +213,7 @@ class TaskRepository:
                 FROM tasks t
                 WHERE t.user_id = :user
                   AND t.status IN ('queued', 'processing')
+                  AND t.source_metadata->>'batch_id' IS NULL
                   AND t.source_metadata->>'source_key' = :key
                 ORDER BY t.created_at ASC
                 LIMIT 1
@@ -232,6 +235,7 @@ class TaskRepository:
                 JOIN sources s ON s.id = t.source_id
                 WHERE t.user_id = :user
                   AND t.status IN ('queued', 'processing')
+                  AND t.source_metadata->>'batch_id' IS NULL
                   AND COALESCE(t.source_metadata->>'source_key', '') = ''
                 ORDER BY t.created_at ASC
                 """
@@ -354,6 +358,12 @@ class TaskRepository:
             ),
             "source_url": getattr(row, "source_url", None),
             "source_duration_seconds": getattr(row, "source_duration_seconds", None),
+            "batch_id": getattr(row, "batch_id", None),
+            "part_index": getattr(row, "part_index", None),
+            "part_start_seconds": getattr(row, "part_start_seconds", None),
+            "part_end_seconds": getattr(row, "part_end_seconds", None),
+            "part_dispatched_at": getattr(row, "part_dispatched_at", None),
+            "batch_source_duration_seconds": (getattr(row, "source_metadata", None) or {}).get("batch_source_duration_seconds"),
             "share_enabled": getattr(row, "share_enabled", None),
             "workflow": getattr(row, "workflow", None) or "highlights",
             "workflow_options": getattr(row, "workflow_options", None) or {},
@@ -625,6 +635,8 @@ class TaskRepository:
                     "user_id": row.user_id,
                     "source_id": row.source_id,
                     "source_title": row.source_title,
+                    "batch_id": getattr(row, "batch_id", None),
+                    "part_index": getattr(row, "part_index", None),
                     "source_type": row.source_type,
                     "status": row.status,
                     "processing_mode": getattr(row, "processing_mode", "fast"),

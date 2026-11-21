@@ -671,6 +671,77 @@ class SocialRepository:
         return await SocialRepository.get_post(db, post_id)
 
     @staticmethod
+    async def set_pending_handle(
+        db: AsyncSession, post_id: str, *, pending_handle: str
+    ) -> None:
+        """
+        Record the upload/container handle once accepted by the platform.
+        Resets claimed_at so future polling/publishing phases can claim leases cleanly.
+        """
+        await db.execute(
+            text(
+                """
+                UPDATE social_posts
+                SET pending_handle = :pending_handle,
+                    claimed_at = NULL,
+                    updated_at = NOW()
+                WHERE id = :id AND status = 'publishing'
+                """
+            ),
+            {"id": post_id, "pending_handle": pending_handle},
+        )
+        await db.commit()
+
+    @staticmethod
+    async def claim_pending_publish(
+        db: AsyncSession, post_id: str, pending_handle: str, *, lease_seconds: int = 300
+    ) -> bool:
+        """
+        Atomically claim exclusive right to execute final container publication.
+        Prevents multiple workers from calling media_publish simultaneously on a FINISHED container.
+        """
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=lease_seconds)
+        result = await db.execute(
+            text(
+                """
+                UPDATE social_posts
+                SET claimed_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = :id
+                  AND status = 'publishing'
+                  AND pending_handle = :pending_handle
+                  AND external_post_id IS NULL
+                  AND (claimed_at IS NULL OR claimed_at < :cutoff)
+                RETURNING id
+                """
+            ),
+            {"id": post_id, "pending_handle": pending_handle, "cutoff": cutoff},
+        )
+        row = result.fetchone()
+        await db.commit()
+        return bool(row)
+
+    @staticmethod
+    async def release_pending_publish_claim(
+        db: AsyncSession, post_id: str
+    ) -> None:
+        """
+        Release a pending publish claim so it can be retried if transiently failed.
+        """
+        await db.execute(
+            text(
+                """
+                UPDATE social_posts
+                SET claimed_at = NULL,
+                    updated_at = NOW()
+                WHERE id = :id AND status = 'publishing'
+                """
+            ),
+            {"id": post_id},
+        )
+        await db.commit()
+
+    @staticmethod
     async def cancel_unpublished_for_clips(
         db: AsyncSession, *, clip_id: Optional[str] = None, task_id: Optional[str] = None
     ) -> None:
@@ -813,6 +884,83 @@ class SocialRepository:
         ids = [row.id for row in result.fetchall()]
         await db.commit()
         return ids
+
+    @staticmethod
+    async def get_conflicting_scheduled_posts(
+        db: AsyncSession,
+        social_account_id: str,
+        *,
+        target_time: datetime,
+        buffer_seconds: int = 300,
+        exclude_post_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Find any existing active posts for this social_account_id scheduled
+        within [target_time - buffer_seconds, target_time + buffer_seconds].
+        """
+        exclude_clause = ""
+        params: Dict[str, Any] = {
+            "social_account_id": social_account_id,
+            "start_time": target_time - timedelta(seconds=buffer_seconds),
+            "end_time": target_time + timedelta(seconds=buffer_seconds),
+        }
+        if exclude_post_id:
+            exclude_clause = "AND p.id != :exclude_post_id"
+            params["exclude_post_id"] = exclude_post_id
+
+        result = await db.execute(
+            text(
+                f"""
+                SELECT {_POST_COLUMNS}
+                FROM social_posts p
+                LEFT JOIN social_accounts a ON a.id = p.social_account_id
+                WHERE p.social_account_id = :social_account_id
+                  AND p.status IN ('scheduled', 'queued', 'publishing')
+                  AND p.scheduled_for IS NOT NULL
+                  AND p.scheduled_for > :start_time
+                  AND p.scheduled_for < :end_time
+                  {exclude_clause}
+                ORDER BY p.scheduled_for ASC
+                """
+            ),
+            params,
+        )
+        return [SocialRepository.serialize_post(row) for row in result.fetchall()]
+
+    @staticmethod
+    async def find_next_available_slot(
+        db: AsyncSession,
+        social_account_id: str,
+        *,
+        requested_time: datetime,
+        min_interval_seconds: int = 300,
+        max_iterations: int = 50,
+        exclude_post_id: Optional[str] = None,
+    ) -> datetime:
+        """
+        Check if requested_time conflicts with any scheduled posts on this account.
+        If a conflict exists, shift candidate time past conflicting posts by min_interval_seconds
+        until a clear slot is found.
+        """
+        candidate = requested_time
+        for _ in range(max_iterations):
+            conflicts = await SocialRepository.get_conflicting_scheduled_posts(
+                db,
+                social_account_id,
+                target_time=candidate,
+                buffer_seconds=min_interval_seconds,
+                exclude_post_id=exclude_post_id,
+            )
+            if not conflicts:
+                return candidate
+
+            latest_conflict = max(
+                datetime.fromisoformat(c["scheduled_for"]) if isinstance(c["scheduled_for"], str) else c["scheduled_for"]
+                for c in conflicts
+            )
+            candidate = latest_conflict + timedelta(seconds=min_interval_seconds)
+
+        return candidate
 
     @staticmethod
     async def list_posts_for_metrics_refresh(
@@ -989,12 +1137,23 @@ class SocialRepository:
     # Performance aggregates (the feedback loop)
     # ------------------------------------------------------------------
     @staticmethod
+    def _campaign_filter(campaign_id: Optional[str], alias: str = "p") -> tuple[str, Dict[str, Any]]:
+        if campaign_id is None:
+            return "", {}
+        cid = campaign_id.strip()
+        if cid in ("unassigned", "none"):
+            return f"AND {alias}.campaign_id IS NULL", {}
+        return f"AND {alias}.campaign_id = :campaign_id", {"campaign_id": cid}
+
+    @staticmethod
     async def get_performance_by_hook_type(
-        db: AsyncSession, user_id: str
+        db: AsyncSession, user_id: str, campaign_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
+        camp_clause, camp_params = SocialRepository._campaign_filter(campaign_id, "p")
+        params: Dict[str, Any] = {"user_id": user_id, **camp_params}
         result = await db.execute(
             text(
-                """
+                f"""
                 SELECT
                     COALESCE(NULLIF(p.hook_type, ''), 'none') AS hook_type,
                     COUNT(*) AS posts,
@@ -1023,11 +1182,12 @@ class SocialRepository:
                   AND p.status = 'published'
                   AND p.metrics IS NOT NULL
                   AND (p.metrics->>'views') IS NOT NULL
+                  {camp_clause}
                 GROUP BY COALESCE(NULLIF(p.hook_type, ''), 'none')
                 ORDER BY avg_views DESC NULLS LAST
                 """
             ),
-            {"user_id": user_id},
+            params,
         )
         return [
             {
@@ -1047,11 +1207,13 @@ class SocialRepository:
 
     @staticmethod
     async def get_performance_by_provider(
-        db: AsyncSession, user_id: str
+        db: AsyncSession, user_id: str, campaign_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
+        camp_clause, camp_params = SocialRepository._campaign_filter(campaign_id, "p")
+        params: Dict[str, Any] = {"user_id": user_id, **camp_params}
         result = await db.execute(
             text(
-                """
+                f"""
                 SELECT
                     p.provider,
                     COUNT(*) AS posts,
@@ -1063,11 +1225,12 @@ class SocialRepository:
                     SUM((p.metrics->>'shares')::numeric) AS total_shares
                 FROM social_posts p
                 WHERE p.user_id = :user_id AND p.status = 'published'
+                  {camp_clause}
                 GROUP BY p.provider
                 ORDER BY total_views DESC NULLS LAST
                 """
             ),
-            {"user_id": user_id},
+            params,
         )
         return [
             {
@@ -1085,7 +1248,7 @@ class SocialRepository:
 
     @staticmethod
     async def get_daily_new_views(
-        db: AsyncSession, user_id: str, *, days: int
+        db: AsyncSession, user_id: str, *, days: int, campaign_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """
         Views gained per UTC day and platform over the last ``days`` days.
@@ -1095,9 +1258,11 @@ class SocialRepository:
         everything gained since publishing. Differences are computed over the
         full history before the window is applied.
         """
+        camp_clause, camp_params = SocialRepository._campaign_filter(campaign_id, "p")
+        params: Dict[str, Any] = {"user_id": user_id, "days": days, **camp_params}
         result = await db.execute(
             text(
-                """
+                f"""
                 WITH daily AS (
                     SELECT m.post_id, p.provider,
                            (m.captured_at AT TIME ZONE 'UTC')::date AS day,
@@ -1105,6 +1270,7 @@ class SocialRepository:
                     FROM social_post_metrics m
                     JOIN social_posts p ON p.id = m.post_id
                     WHERE p.user_id = :user_id AND m.views IS NOT NULL
+                      {camp_clause}
                     GROUP BY m.post_id, p.provider, day
                 ), deltas AS (
                     SELECT provider, day,
@@ -1121,7 +1287,7 @@ class SocialRepository:
                 ORDER BY day, provider
                 """
             ),
-            {"user_id": user_id, "days": days},
+            params,
         )
         return [
             {"day": row.day, "provider": row.provider, "views": int(row.views or 0)}
@@ -1130,12 +1296,14 @@ class SocialRepository:
 
     @staticmethod
     async def get_duration_performance(
-        db: AsyncSession, user_id: str
+        db: AsyncSession, user_id: str, campaign_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """Average views by clip-length bucket, to learn what length lands."""
+        camp_clause, camp_params = SocialRepository._campaign_filter(campaign_id, "p")
+        params: Dict[str, Any] = {"user_id": user_id, **camp_params}
         result = await db.execute(
             text(
-                """
+                f"""
                 SELECT
                     CASE
                         WHEN p.clip_duration < 20 THEN 'under_20s'
@@ -1150,11 +1318,12 @@ class SocialRepository:
                   AND p.status = 'published'
                   AND p.clip_duration IS NOT NULL
                   AND (p.metrics->>'views') IS NOT NULL
+                  {camp_clause}
                 GROUP BY 1
                 ORDER BY avg_views DESC NULLS LAST
                 """
             ),
-            {"user_id": user_id},
+            params,
         )
         return [
             {
@@ -1167,8 +1336,10 @@ class SocialRepository:
 
     @staticmethod
     async def get_top_posts(
-        db: AsyncSession, user_id: str, limit: int = 5
+        db: AsyncSession, user_id: str, limit: int = 5, campaign_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
+        camp_clause, camp_params = SocialRepository._campaign_filter(campaign_id, "p")
+        params: Dict[str, Any] = {"user_id": user_id, "limit": limit, **camp_params}
         result = await db.execute(
             text(
                 f"""
@@ -1178,13 +1349,113 @@ class SocialRepository:
                 WHERE p.user_id = :user_id
                   AND p.status = 'published'
                   AND (p.metrics->>'views') IS NOT NULL
+                  {camp_clause}
                 ORDER BY (p.metrics->>'views')::numeric DESC
                 LIMIT :limit
                 """
             ),
-            {"user_id": user_id, "limit": limit},
+            params,
         )
         return [SocialRepository.serialize_post(row) for row in result.fetchall()]
+
+    @staticmethod
+    async def get_performance_by_campaign(
+        db: AsyncSession, user_id: str
+    ) -> List[Dict[str, Any]]:
+        """
+        Aggregate audience performance and predicted virality grouped by campaign.
+        Includes all campaigns owned by the user (even if 0 published posts)
+        and an 'Unassigned' row if any published posts have no campaign_id.
+        """
+        result = await db.execute(
+            text(
+                """
+                WITH campaign_posts AS (
+                    SELECT
+                        p.campaign_id,
+                        COUNT(*) AS posts,
+                        COUNT(*) FILTER (WHERE p.metrics IS NOT NULL) AS measured_posts,
+                        SUM((p.metrics->>'views')::numeric) AS total_views,
+                        AVG((p.metrics->>'views')::numeric) AS avg_views,
+                        PERCENTILE_CONT(0.5) WITHIN GROUP (
+                            ORDER BY (p.metrics->>'views')::numeric
+                        ) AS median_views,
+                        SUM((p.metrics->>'likes')::numeric) AS total_likes,
+                        SUM((p.metrics->>'comments')::numeric) AS total_comments,
+                        SUM((p.metrics->>'shares')::numeric) AS total_shares,
+                        AVG(p.virality_score) AS avg_predicted_score,
+                        AVG(
+                            CASE
+                                WHEN COALESCE((p.metrics->>'views')::numeric, 0) > 0 THEN
+                                    (
+                                        COALESCE((p.metrics->>'likes')::numeric, 0)
+                                        + COALESCE((p.metrics->>'comments')::numeric, 0)
+                                        + COALESCE((p.metrics->>'shares')::numeric, 0)
+                                    ) / (p.metrics->>'views')::numeric
+                                ELSE NULL
+                            END
+                        ) AS avg_engagement_rate
+                    FROM social_posts p
+                    WHERE p.user_id = :user_id AND p.status = 'published'
+                    GROUP BY p.campaign_id
+                )
+                SELECT
+                    c.id AS campaign_id,
+                    c.name AS campaign_name,
+                    c.is_default,
+                    COALESCE(cp.posts, 0) AS posts,
+                    COALESCE(cp.measured_posts, 0) AS measured_posts,
+                    cp.total_views,
+                    cp.avg_views,
+                    cp.median_views,
+                    cp.total_likes,
+                    cp.total_comments,
+                    cp.total_shares,
+                    cp.avg_predicted_score,
+                    cp.avg_engagement_rate
+                FROM campaigns c
+                LEFT JOIN campaign_posts cp ON cp.campaign_id = c.id
+                WHERE c.user_id = :user_id
+                UNION ALL
+                SELECT
+                    NULL AS campaign_id,
+                    'Unassigned' AS campaign_name,
+                    false AS is_default,
+                    cp.posts,
+                    cp.measured_posts,
+                    cp.total_views,
+                    cp.avg_views,
+                    cp.median_views,
+                    cp.total_likes,
+                    cp.total_comments,
+                    cp.total_shares,
+                    cp.avg_predicted_score,
+                    cp.avg_engagement_rate
+                FROM campaign_posts cp
+                WHERE cp.campaign_id IS NULL
+                ORDER BY total_views DESC NULLS LAST, posts DESC
+                """
+            ),
+            {"user_id": user_id},
+        )
+        return [
+            {
+                "campaign_id": row.campaign_id,
+                "campaign_name": row.campaign_name,
+                "is_default": bool(row.is_default) if row.is_default is not None else False,
+                "posts": int(row.posts or 0),
+                "measured_posts": int(row.measured_posts or 0),
+                "total_views": _to_float(row.total_views),
+                "avg_views": _to_float(row.avg_views),
+                "median_views": _to_float(row.median_views),
+                "total_likes": _to_float(row.total_likes),
+                "total_comments": _to_float(row.total_comments),
+                "total_shares": _to_float(row.total_shares),
+                "avg_predicted_score": _to_float(row.avg_predicted_score),
+                "avg_engagement_rate": _to_float(row.avg_engagement_rate),
+            }
+            for row in result.fetchall()
+        ]
 
 
 def _to_float(value: Any) -> Optional[float]:

@@ -16,12 +16,14 @@ The HLS retry does not pass a format string such as `bestaudio[protocol^=m3u8]`.
 
 Audio and individual section downloads retry a transient timeout or proxy connection failure once with fresh metadata and a new session. The extra attempt has a 60-second deadline and shares the original byte allowance, including bytes spent on failed attempts. Completed sections remain cached. Budget failures, unsupported formats, private videos and bot checks do not trigger this transport retry. The existing HLS-on-403 recovery and provider fallbacks remain in place.
 
-Uploads and non-YouTube download paths are unchanged. Without a proxy, YouTube jobs still download a full file, now capped at 1080p, and that file is cached too.
+Without a proxy, ordinary YouTube jobs download and cache a full file capped at 1080p. For highlights from a selected section or a split recording, the worker first tries timed audio fragments for each part, then fetches video for the selected highlights. Both transfers share the job's byte limit. The saved transcript and analysis remain reusable on retry. Incompatible formats use the existing part download. If the section cannot be fetched, configured shared media storage allows a bounded full download to be reused across parts. Otherwise, upload the video file.
+
+Set `YOUTUBE_SHARED_BATCH_TRANSCRIPT=true` on the API and worker to enable shared transcript planning for new full YouTube highlights batches. The worker reads the configured YouTube captions or transcribes 30-minute audio windows with brief seam overlap. It saves the timed transcript and the completed analysis windows in PostgreSQL. The existing highlight extractor compares candidates across the recording. A clip belongs to the part containing its midpoint and can include video on either side of that part's boundary. Parts without selected highlights complete without downloading video. Turning the flag off affects new batches and allows existing batches to finish with their saved plan.
 
 Section bytes go through yt-dlp's HTTP client. ffmpeg only trims and muxes local files. `--download-sections` is not used: ffmpeg does not route SOCKS proxies and does not reliably send authenticated HTTP proxy credentials, so the media would leave from the server IP.
 
 Complete, unencrypted HLS media playlists are read through that same proxy
-client, capped at 4 MB, and expanded using their `EXTINF` timings. Only the
+client, capped at 16 MB per playlist, and expanded using their `EXTINF` timings. Only the
 overlapping segments and any initialization segment are passed to yt-dlp as
 a shortened in-memory playlist. HLS audio renditions with omitted codec
 metadata are supported. Automatic dubs are excluded when selecting original

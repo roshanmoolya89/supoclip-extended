@@ -337,7 +337,7 @@ class ClipEditingMixin:
             # any other edit of this task.
             video_path = await run_stream_download(
                 download_stream_sections, source_url, segments,
-                task.get("source_duration_seconds"), task_id,
+                task.get("batch_source_duration_seconds") or task.get("source_duration_seconds"), task_id,
             )
         else:
             video_path = await resolve_upload_for_edit(self.video_service, source_url)
@@ -817,7 +817,7 @@ class ClipEditingMixin:
                 transcript_video_path = await run_stream_download(
                     download_stream_sections, source_url,
                     [{"start_time": start, "end_time": end} for start, end in source_ranges],
-                    task.get("source_duration_seconds"), task_id,
+                    task.get("batch_source_duration_seconds") or task.get("source_duration_seconds"), task_id,
                 )
                 downloaded_source = transcript_video_path
             elif source_url:

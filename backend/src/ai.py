@@ -3,7 +3,7 @@ AI-related functions for transcript analysis with enhanced precision and viralit
 """
 
 from pathlib import Path
-from typing import List, Dict, Any, Optional, Literal
+from typing import Awaitable, Callable, List, Dict, Any, Optional, Literal
 import asyncio
 import logging
 import math
@@ -64,13 +64,13 @@ HOOK_TITLE_MAX_WORDS = 10
 # The transcript formatter does not wrap minutes into hours, so sources of 100+
 # minutes produce labels such as "100:05".
 TRANSCRIPT_SPAN_RE = re.compile(
-    r"^\[(?P<start>\d{1,3}:\d{2}(?::\d{2})?)\s*-\s*"
-    r"(?P<end>\d{1,3}:\d{2}(?::\d{2})?)\]\s*(?P<text>.*)$"
+    r"^\[(?P<start>\d{1,4}:\d{2}(?::\d{2})?)\s*-\s*"
+    r"(?P<end>\d{1,4}:\d{2}(?::\d{2})?)\]\s*(?P<text>.*)$"
 )
 TRANSCRIPT_LINE_PATTERN = re.compile(
-    r"^\[(\d{1,3}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,3}:\d{2}(?::\d{2})?)\]\s*(.*)$"
+    r"^\[(\d{1,4}:\d{2}(?::\d{2})?)\s*-\s*(\d{1,4}:\d{2}(?::\d{2})?)\]\s*(.*)$"
 )
-SIGNAL_LINE_PATTERN = re.compile(r"^- \[(?P<start>\d{1,3}:\d{2}(?::\d{2})?)\s*-")
+SIGNAL_LINE_PATTERN = re.compile(r"^- \[(?P<start>\d{1,4}:\d{2}(?::\d{2})?)\s*-")
 SPEAKER_PREFIX_PATTERN = re.compile(r"^Speaker [^:]+:\s*")
 
 
@@ -1520,14 +1520,16 @@ async def _analyze_transcript_windows(
     clip_length: str = "auto",
     *,
     instructions: Optional[str] = None,
+    saved_windows: dict[str, dict] | None = None,
+    save_window: Callable[[str, dict], Awaitable[None]] | None = None,
 ) -> List[TranscriptAnalysis]:
-    """Analyse windows with bounded concurrency, tolerating some failures.
-
-    Raises the first window error only when no window produced an analysis.
-    """
+    """Analyze windows concurrently. Checkpointed callers require full coverage."""
     semaphore = asyncio.Semaphore(ANALYSIS_WINDOW_CONCURRENCY)
 
-    async def run_window(window: Dict[str, Any]) -> TranscriptAnalysis:
+    async def run_window(index: int, window: Dict[str, Any]) -> TranscriptAnalysis:
+        key = str(index)
+        if saved_windows and key in saved_windows:
+            return TranscriptAnalysis.model_validate(saved_windows[key])
         async with semaphore:
             prompt = build_transcript_analysis_prompt(
                 transcript=window["transcript"],
@@ -1540,9 +1542,11 @@ async def _analyze_transcript_windows(
                 **({"instructions": instructions} if instructions else {}),
             )
             result = await _run_transcript_analysis(agent, prompt)
+            if save_window is not None:
+                await save_window(key, result.output.model_dump())
             return result.output
 
-    tasks = [asyncio.create_task(run_window(window)) for window in windows]
+    tasks = [asyncio.create_task(run_window(index, window)) for index, window in enumerate(windows)]
     try:
         _, pending = await asyncio.wait(tasks, timeout=ANALYSIS_TOTAL_TIMEOUT_SECONDS)
     except asyncio.CancelledError:
@@ -1575,7 +1579,7 @@ async def _analyze_transcript_windows(
             continue
         analyses.append(task.result())
 
-    if not analyses:
+    if not analyses or (save_window is not None and len(analyses) != len(windows)):
         if errors:
             raise errors[0]
         raise RuntimeError(
@@ -1757,6 +1761,8 @@ async def get_most_relevant_parts_by_transcript(
     include_reserve: bool = False,
     *,
     instructions: str | None = None,
+    saved_windows: dict[str, dict] | None = None,
+    save_window: Callable[[str, dict], Awaitable[None]] | None = None,
 ) -> TranscriptAnalysis:
     """Get the most relevant parts of a transcript with virality scoring.
 
@@ -1792,7 +1798,8 @@ async def get_most_relevant_parts_by_transcript(
         else:
             logger.info("Analysing transcript in %d overlapping windows", len(windows))
             analyses = await _analyze_transcript_windows(
-                agent, windows, clip_signals, performance_context, clip_length, **steering
+                agent, windows, clip_signals, performance_context, clip_length, **steering,
+                **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
             )
 
         candidates: List[TranscriptSegment] = []

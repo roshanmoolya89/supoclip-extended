@@ -483,14 +483,6 @@ class SocialContentGenerationService:
                 self.db, user_id, task["campaign_id"]
             )
         if not campaign:
-            default_camp = await CampaignRepository.get_default_campaign(self.db, user_id)
-            if default_camp:
-                campaign = default_camp
-                try:
-                    await TaskRepository.update_task_fields(self.db, task_id, campaign_id=default_camp["id"])
-                except Exception:
-                    pass
-        if not campaign:
             campaign = {
                 "id": None,
                 "name": "Standard Social",
@@ -552,14 +544,6 @@ class SocialContentGenerationService:
             campaign = await CampaignRepository.get_campaign(
                 self.db, task["user_id"], task["campaign_id"]
             )
-        if not campaign:
-            default_camp = await CampaignRepository.get_default_campaign(self.db, task["user_id"])
-            if default_camp:
-                campaign = default_camp
-                try:
-                    await TaskRepository.update_task_fields(self.db, task_id, campaign_id=default_camp["id"])
-                except Exception:
-                    pass
         if not campaign:
             campaign = {
                 "id": None,

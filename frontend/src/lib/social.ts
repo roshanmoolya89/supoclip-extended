@@ -30,6 +30,7 @@ export interface SocialConnection {
   avatar_url: string | null;
   token_expires_at: string | null;
   status: "active" | "reauth_required" | "error" | "revoked";
+  metadata?: Record<string, unknown>;
   last_error: string | null;
   created_at: string | null;
 }
@@ -104,12 +105,30 @@ export interface DurationPerformance {
   avg_views: number | null;
 }
 
+export interface CampaignPerformance {
+  campaign_id: string | null;
+  campaign_name: string;
+  is_default: boolean;
+  posts: number;
+  measured_posts: number;
+  total_views: number | null;
+  avg_views: number | null;
+  median_views: number | null;
+  total_likes: number | null;
+  total_comments: number | null;
+  total_shares: number | null;
+  avg_predicted_score: number | null;
+  avg_engagement_rate: number | null;
+}
+
 export interface PerformanceSummary {
+  campaign_id?: string | null;
   total_published: number;
   measured_posts: number;
   by_hook_type: HookTypePerformance[];
   by_provider: ProviderPerformance[];
   by_duration: DurationPerformance[];
+  by_campaign?: CampaignPerformance[];
   top_posts: SocialPost[];
   min_posts_for_personalization: number;
   personalization_active: boolean;

@@ -62,7 +62,7 @@ def youtube_config():
 
 
 @pytest.fixture
-def creation(monkeypatch):
+def creation(monkeypatch, uncached_source_preflight):
     billing = {"max_youtube_duration_seconds": 5400, "max_upload_duration_seconds": 5400}
     monkeypatch.setattr(tasks.BillingService, "assert_can_create_task", AsyncMock(return_value=billing))
     monkeypatch.setattr(tasks, "_get_user_id_from_headers", AsyncMock(return_value="user-1"))
@@ -313,7 +313,28 @@ def test_stream_positive_duration_from_first_provider(stream_env):
     assert stream_env.actor_calls == []
 
 
+def test_twitch_preflight_rejects_an_active_recording_with_positive_duration(stream_env):
+    stream_env.extract = {"proxy": {"duration": 87067, "is_live": True, "was_live": True}}
+    with pytest.raises(stream_source.StreamRecordingInProgressError, match="still in progress"):
+        stream_source.fetch_stream_info(TWITCH_VOD)
+    assert stream_env.actor_calls == []
+
+
 # ---------------------------------------------------- Twitch/Kick task creation
+
+
+@pytest.mark.asyncio
+async def test_active_twitch_recording_is_rejected_before_charging(monkeypatch, creation):
+    creation.body["source"]["url"] = TWITCH_VOD
+    monkeypatch.setattr(tasks, "fetch_stream_info", stream_info(
+        raises=stream_source.StreamRecordingInProgressError("This recording is still in progress.")
+    ))
+    with pytest.raises(HTTPException) as error:
+        await tasks.create_task(creation.request, db=None)
+    assert error.value.status_code == 422
+    assert error.value.detail["code"] == "VIDEO_RECORDING_IN_PROGRESS"
+    assert "No minutes were used." in error.value.detail["message"]
+    assert_nothing_charged(creation)
 
 
 @pytest.mark.asyncio

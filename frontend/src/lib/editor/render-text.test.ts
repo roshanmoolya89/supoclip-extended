@@ -33,3 +33,17 @@ it("balances hook editor lines without changing stored casing or eating a typed 
   expect(formatted.replace(/\s+/g, " ")).toBe(text);
   expect(prepareTextDraft(draft, .2, "hook", formatted).hookText).toBe(text.trim());
 });
+
+it("supports Montserrat-Variable-wght in textEditorLayout", () => {
+  const ctx = context();
+  const montserratDoc = {
+    ...draft,
+    captions: {
+      ...draft.captions,
+      font: "Montserrat-Variable-wght" as const,
+    },
+  };
+  const layout = textEditorLayout(ctx, montserratDoc, 1080, 1920, 0.2, "captions");
+  expect(layout.fontSize).toBeGreaterThan(0);
+  expect(ctx.font).toContain("Editor-Montserrat-Variable-wght");
+});

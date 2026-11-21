@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from subprocess import SubprocessError
 from typing import Dict, Any, Optional, Callable
+from contextlib import asynccontextmanager
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,8 @@ import asyncio
 import copy
 import json
 import hashlib
+import shutil
+import tempfile
 from time import perf_counter
 
 
@@ -21,6 +24,7 @@ from ..analytics import capture_event, elapsed_seconds, source_kind
 from ..broll import BRollSession
 from ..workers.job_queue import JobQueue
 from ..repositories.task_repository import TaskRepository
+from ..repositories.task_batch_repository import get_batch_source
 from ..repositories.task_idempotency_repository import TaskIdempotencyReplay
 from ..repositories.minute_usage_repository import charged_duration
 from ..repositories.source_repository import SourceRepository
@@ -28,6 +32,9 @@ from ..repositories.clip_repository import ClipRepository
 from ..repositories.cache_repository import CacheRepository
 from ..repositories.task_checkpoint_repository import TaskCheckpointRepository, checkpoint_input_key
 from .video_service import VideoService
+from .source_part_media import materialize_source_part, materialize_youtube_part_audio, materialize_youtube_part_highlights
+from .shared_youtube_transcript import prepare_shared_highlights, render_shared_part
+from ..source_parts import SourcePart, offset_clip_segment, offset_workflow_ranges
 from .clip_service import ClipEditingMixin, fill_output_starts
 from ..repositories.edit_transaction import serialized_task_edit, task_edit_transaction, TaskCancelled
 from ..repositories.task_run_guard import exclusive_task_run, task_run_guard
@@ -46,8 +53,8 @@ from .task_completion_email_service import (
 )
 from ..config import Config, get_config
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
-from ..youtube_proxy import YouTubeGeoRestrictedError, is_age_restricted_error
-from ..youtube_source import load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
+from ..youtube_proxy import ByteBudget, YouTubeGeoRestrictedError, is_age_restricted_error
+from ..youtube_source import TimeMap, TimeSpan, load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
 from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION
@@ -233,6 +240,8 @@ class TaskService(ClipEditingMixin):
         """Detect queued tasks that have likely stalled due to worker issues."""
         if task.get("status") != "queued":
             return False
+        if task.get("batch_id"):
+            return False
 
         return self._task_age_seconds(task) >= self.config.queued_task_timeout_seconds
 
@@ -268,6 +277,8 @@ class TaskService(ClipEditingMixin):
         long-running job is never falsely swept into "error".
         """
         if task.get("status") != "processing":
+            return False
+        if task.get("batch_id"):
             return False
 
         return (
@@ -513,6 +524,9 @@ class TaskService(ClipEditingMixin):
         # in temp/ until the disk fills and later tasks fail.
         video_path: Optional[Path] = None
         pending_clip_path: Optional[Path] = None
+        part_workspace: Optional[Path] = None
+        source_part: Optional[SourcePart] = None
+        shared_highlights = False
         clips_output_dir = Path(self.config.temp_dir) / "clips"
         spec: Optional[WorkflowSpec] = None
         # Finished output from an earlier attempt, which may carry edits, exports
@@ -533,6 +547,12 @@ class TaskService(ClipEditingMixin):
             # honour it with the ARQ job arguments unchanged.
             task_row = await self.task_repo.get_task_by_id(self.db, task_id) or {}
             task_source_metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+            if task_row.get("batch_id"):
+                batch = await get_batch_source(self.db, task_row["batch_id"])
+                if not batch or batch["cancelled_at"]:
+                    raise TaskCancelled()
+                source_part = SourcePart(task_row["part_start_seconds"], task_row["part_end_seconds"])
+                shared_highlights = batch.get("highlight_plan") is not None
             campaign_creator = task_source_metadata.get("campaign_creator", "generic")
             spec = workflow_spec_from_task(task_row, clip_length)
             prior_outputs = bool(await self.clip_repo.get_clips_by_task(self.db, task_id))
@@ -556,6 +576,10 @@ class TaskService(ClipEditingMixin):
             cache_key = self._build_cache_key(
                 url, source_type, processing_mode, download_quality
             )
+            if source_part and not shared_highlights:
+                cache_key = hashlib.sha256(
+                    f"{cache_key}|part:{source_part.start}:{source_part.end}".encode()
+                ).hexdigest()
             if spec.legacy:
                 analysis_cache_key = self._build_analysis_cache_key(cache_key, clip_length)
             else:
@@ -564,13 +588,13 @@ class TaskService(ClipEditingMixin):
                 )
             outline_cache_key = self._build_outline_cache_key(cache_key, self.config)
 
-            cache_entry = await self.cache_repo.get_cache(self.db, cache_key)
+            cache_entry = None if shared_highlights else await self.cache_repo.get_cache(self.db, cache_key)
             cached_transcript = (
                 cache_entry.get("transcript_text") if cache_entry else None
             )
             analysis_entry = (
                 cache_entry
-                if analysis_cache_key == cache_key
+                if shared_highlights or analysis_cache_key == cache_key
                 else await self.cache_repo.get_cache(self.db, analysis_cache_key)
             )
             cached_analysis_json = (
@@ -641,15 +665,15 @@ class TaskService(ClipEditingMixin):
                     await progress_callback(progress, message, status)
 
             # Process video with progress updates
-            max_video_duration = self.config.max_video_duration
-            if source_type in {"youtube", "twitch", "kick"} and user_id:
+            max_video_duration = self.config.max_source_part_duration_seconds
+            if self.config.monetization_enabled and source_type in {"youtube", "twitch", "kick"} and user_id:
                 max_video_duration = self.config.max_youtube_video_duration_for_plan(
                     billing.get("plan"),
                     billing.get("subscription_status"),
                     billing.get("subscription_provider"),
                 )
 
-            if source_type in {"twitch", "kick"}:
+            if source_type in {"twitch", "kick"} and not source_part:
                 await self._seed_stream_source(task_id)
 
             normalized_cleanup_settings = normalize_clip_cleanup_settings(
@@ -665,52 +689,109 @@ class TaskService(ClipEditingMixin):
                     "outline_cache_key": outline_cache_key,
                     "cleanup_settings": normalized_cleanup_settings,
                 }
+            if source_part:
+                Path(self.config.temp_dir).mkdir(parents=True, exist_ok=True)
+                part_workspace = Path(tempfile.mkdtemp(prefix=f"source-part-{task_id}-", dir=self.config.temp_dir))
+            if source_part and not shared_highlights:
+                max_video_duration = source_part.duration + 1
+                part_budget = None
+                if source_type == "youtube" and spec.workflow == "highlights":
+                    part_budget = ByteBudget(self.config.youtube_download_max_bytes)
+
+                    async def part_audio():
+                        return await materialize_youtube_part_audio(url, source_part, task_id, part_workspace, part_budget, should_cancel)
+
+                    async def part_highlights(segments):
+                        return await materialize_youtube_part_highlights(
+                            url, source_part, task_id, part_workspace, part_budget,
+                            batch["source_duration_seconds"], download_quality, segments,
+                        )
+
+                    workflow_kwargs.update(part_audio=part_audio, part_highlights=part_highlights)
+
+                async def part_media():
+                    return await materialize_source_part(
+                        self.video_service, batch, source_part, url, source_type, task_id, part_workspace,
+                        download_quality, task_source_metadata.get("stream_resolution"), should_cancel, budget=part_budget,
+                    )
+
+                workflow_kwargs["part_media"] = part_media
+                workflow_kwargs["part_range"] = (source_part.start, source_part.end)
 
             pipeline_start = perf_counter()
-            result = await self.video_service.process_video_complete(
-                url=url,
-                source_type=source_type,
-                task_id=task_id,
-                font_family=font_family,
-                font_size=font_size,
-                font_color=font_color,
-                caption_template=caption_template,
-                processing_mode=processing_mode,
-                output_format=output_format,
-                add_subtitles=add_subtitles,
-                max_video_duration=max_video_duration,
-                download_quality=download_quality,
-                cached_transcript=cached_transcript,
-                cached_analysis_json=cached_analysis_json,
-                progress_callback=update_progress,
-                should_cancel=should_cancel,
-                performance_context=performance_context,
-                clip_length=clip_length,
-                checkpoint=checkpoint,
-                checkpoint_callback=save_checkpoint,
-                **workflow_kwargs,
-            )
+            if shared_highlights:
+                plan = batch["highlight_plan"]
+                if "segments" not in plan:
+                    plan = await prepare_shared_highlights(
+                        self.db, self.video_service, batch, url=url, task_id=task_id, processing_mode=processing_mode,
+                        spec=spec, config=self.config, quality=download_quality, performance_context=performance_context,
+                        input_key=input_key, should_cancel=should_cancel, progress=update_progress, workspace=part_workspace,
+                    )
+                result = await render_shared_part(
+                    self.db, self.video_service, batch, plan, source_part, url=url, task_id=task_id,
+                    workspace=part_workspace, quality=download_quality, budget=ByteBudget(self.config.youtube_download_max_bytes),
+                    should_cancel=should_cancel, progress=update_progress, checkpoint=checkpoint, save_checkpoint=save_checkpoint,
+                )
+            else:
+                result = await self.video_service.process_video_complete(
+                    url=url,
+                    source_type=source_type,
+                    task_id=task_id,
+                    font_family=font_family,
+                    font_size=font_size,
+                    font_color=font_color,
+                    caption_template=caption_template,
+                    processing_mode=processing_mode,
+                    output_format=output_format,
+                    add_subtitles=add_subtitles,
+                    max_video_duration=max_video_duration,
+                    download_quality=download_quality,
+                    cached_transcript=cached_transcript,
+                    cached_analysis_json=cached_analysis_json,
+                    progress_callback=update_progress,
+                    should_cancel=should_cancel,
+                    performance_context=performance_context,
+                    clip_length=clip_length,
+                    checkpoint=checkpoint,
+                    checkpoint_callback=save_checkpoint,
+                    **workflow_kwargs,
+                )
             stage_timings["pipeline_seconds"] = round(
                 perf_counter() - pipeline_start, 3
             )
-            video_path = Path(result["video_path"])
+            video_path = Path(result["video_path"]) if result.get("video_path") else None
             workflow_plan = result.get("workflow_plan")
             if workflow_plan is not None and not result.get("workflow_plan_restored"):
                 # Saved before any clip is rendered: the clips are a pure
                 # function of this plan, and a failed render still shows it.
                 async with self._processing_transaction(task_id):
                     await check_cancelled()
-                    await self.task_repo.save_workflow_plan(self.db, task_id, workflow_plan)
+                    await self.task_repo.save_workflow_plan(self.db, task_id, (
+                        offset_workflow_ranges(workflow_plan, source_part.start) if source_part else workflow_plan
+                    ))
 
             # Render clips incrementally: render, save, notify one at a time
             segments_to_render = result.get("segments_to_render", [])
+            if shared_highlights and not segments_to_render:
+                await check_cancelled()
+                message = "No highlights selected in this part."
+                changed = await self.task_repo.update_task_status(
+                    self.db, task_id, "completed", progress=100, progress_message=message, expected_statuses=["processing"],
+                )
+                if changed is False:
+                    raise TaskCancelled()
+                await self.task_repo.update_task_runtime_metadata(self.db, task_id, completed_at=datetime.utcnow(),
+                                                                  stage_timings_json=json.dumps(stage_timings), error_code="")
+                if progress_callback:
+                    await progress_callback(100, message, "completed")
+                return {"task_id": task_id, "clips_count": 0, "segments": []}
             if not segments_to_render:
                 await self.cache_repo.upsert_cache(
                     self.db,
                     cache_key=cache_key,
                     source_url=url,
                     source_type=source_type,
-                    video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
+                    video_path=None if source_part else (MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path")),
                     transcript_text=result.get("transcript"),
                     analysis_json=None,
                 )
@@ -718,20 +799,21 @@ class TaskService(ClipEditingMixin):
                     "No usable clip segments were selected for this video."
                 )
 
-            await self.cache_repo.upsert_cache(
-                self.db,
-                cache_key=cache_key,
-                source_url=url,
-                source_type=source_type,
-                video_path=MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path"),
-                transcript_text=result.get("transcript"),
-                analysis_json=(
-                    result.get("analysis_json")
-                    if not performance_context and analysis_cache_key == cache_key
-                    else None
-                ),
-            )
-            if not performance_context and analysis_cache_key != cache_key:
+            if not shared_highlights:
+                await self.cache_repo.upsert_cache(
+                    self.db,
+                    cache_key=cache_key,
+                    source_url=url,
+                    source_type=source_type,
+                    video_path=None if source_part else (MediaStorage().source_reference(url) if url.startswith("upload://s3/") else result.get("video_path")),
+                    transcript_text=result.get("transcript"),
+                    analysis_json=(
+                        result.get("analysis_json")
+                        if not performance_context and analysis_cache_key == cache_key
+                        else None
+                    ),
+                )
+            if not shared_highlights and not performance_context and analysis_cache_key != cache_key:
                 await self.cache_repo.upsert_cache(
                     self.db,
                     cache_key=analysis_cache_key,
@@ -740,8 +822,8 @@ class TaskService(ClipEditingMixin):
                     analysis_json=result.get("analysis_json"),
                 )
 
-            video_path = Path(result["video_path"])
             time_map = await run_in_thread(load_time_map, video_path)
+            part_map = TimeMap((TimeSpan(source_part.start, source_part.end, 0),)) if source_part and not shared_highlights else None
             total_clips = len(segments_to_render)
             clips_output_dir = Path(self.config.temp_dir) / "clips"
             clips_output_dir.mkdir(parents=True, exist_ok=True)
@@ -859,10 +941,13 @@ class TaskService(ClipEditingMixin):
                     clip_info = await run_in_thread(
                         restore_clip_timeline, clip_info, time_map, segment
                     )
+                stored_segment = offset_clip_segment(segment, source_part.start) if part_map else segment
+                if part_map:
+                    clip_info = await run_in_thread(restore_clip_timeline, clip_info, part_map, stored_segment)
                 workflow_fields: Dict[str, Any] = {}
                 if segment.get("planned"):
                     # Labels show the source span the clip plays, on the original timeline.
-                    bounds = source_range_bounds(normalize_source_ranges(segment.get("source_ranges")))
+                    bounds = source_range_bounds(normalize_source_ranges(stored_segment.get("source_ranges")))
                     if bounds:
                         clip_info["start_time"] = seconds_to_mmss(bounds[0])
                         clip_info["end_time"] = seconds_to_mmss(bounds[1])
@@ -870,6 +955,8 @@ class TaskService(ClipEditingMixin):
                     group_output_starts = clip_info.get("group_output_starts") or []
                     fill_output_starts(meta.get("points"), group_output_starts)
                     fill_output_starts(meta.get("beats"), group_output_starts)
+                    if source_part:
+                        meta = offset_workflow_ranges(meta, source_part.start)
                     rendered_meta.append((segment, group_output_starts))
                     workflow_fields = {
                         "workflow_role": segment.get("workflow_role"),
@@ -945,7 +1032,9 @@ class TaskService(ClipEditingMixin):
                 # Recap points and trailer beats now know where they play.
                 async with self._processing_transaction(task_id):
                     await check_cancelled()
-                    await self.task_repo.save_workflow_plan(self.db, task_id, workflow_plan)
+                    await self.task_repo.save_workflow_plan(self.db, task_id, (
+                        offset_workflow_ranges(workflow_plan, source_part.start) if source_part else workflow_plan
+                    ))
 
             # A cancellation committed after the final render must win over completion.
             await check_cancelled()
@@ -1005,7 +1094,7 @@ class TaskService(ClipEditingMixin):
             return {
                 "task_id": task_id,
                 "clips_count": len(clip_ids),
-                "segments": result["segments"],
+                "segments": [offset_clip_segment(segment, source_part.start) for segment in result["segments"]] if part_map else result["segments"],
                 "summary": result.get("summary"),
                 "key_topics": result.get("key_topics"),
             }
@@ -1100,11 +1189,17 @@ class TaskService(ClipEditingMixin):
                     logger.exception("Could not publish task failure for %s", task_id)
             raise
         finally:
-            await run_in_thread(self._cleanup_source_video, video_path, source_type, url)
+            if part_workspace:
+                await run_in_thread(shutil.rmtree, part_workspace, True)
+            else:
+                await run_in_thread(self._cleanup_source_video, video_path, source_type, url)
             if source_type in {"twitch", "kick"}:
                 # Also handles failures before process_video_complete returns a
                 # path (and therefore before the generic path cleanup can run).
-                await run_in_thread(cleanup_stream_task, task_id)
+                if source_part:
+                    await run_in_thread(cleanup_stream_task, task_id, "source-part")
+                else:
+                    await run_in_thread(cleanup_stream_task, task_id)
 
     async def _discard_task_clips(self, task_id: str) -> None:
         """Delete every clip of a failed all-or-nothing task (refund precondition)."""
@@ -1343,6 +1438,30 @@ class TaskService(ClipEditingMixin):
             logger.warning("Could not resolve source video path for task %s: %s", task_id, exc)
             return None
 
+    @asynccontextmanager
+    async def _additional_clip_source(self, task_id, task, metadata, part, transcript_data):
+        if part is None:
+            yield await self._resolve_source_video_path(task_id, task, metadata)
+            return
+        batch = await get_batch_source(self.db, task["batch_id"])
+        if batch is None:
+            yield None
+            return
+        with tempfile.TemporaryDirectory(prefix=f"source-part-{task_id}-", dir=self.config.temp_dir) as directory:
+            try:
+                quality, _ = await self._media_limits(task["user_id"])
+                source = await materialize_source_part(
+                    self.video_service, batch, part, task["source_url"], task["source_type"], task_id,
+                    Path(directory), quality, metadata.get("stream_resolution"), None,
+                )
+                source = await self.video_service.prepare_source(source)
+                if transcript_data:
+                    await run_in_thread(source.with_suffix(".transcript_cache.json").write_text, json.dumps(transcript_data))
+                yield source
+            finally:
+                if task["source_type"] in {"twitch", "kick"}:
+                    await run_in_thread(cleanup_stream_task, task_id, "source-part")
+
     @serialized_task_edit
     async def generate_more_clips(
         self,
@@ -1366,11 +1485,12 @@ class TaskService(ClipEditingMixin):
 
         existing_clips = await self.clip_repo.get_clips_by_task(self.db, task_id)
         source_metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+        part = SourcePart(task["part_start_seconds"], task["part_end_seconds"]) if task.get("batch_id") else None
 
         # Load transcript
         checkpoint_payload = await self.checkpoint_repo.get_by_task_id(self.db, task_id)
         transcript = checkpoint_payload.get("transcript")
-        if not transcript:
+        if not transcript and not part:
             cache_key = self._build_cache_key(
                 source_metadata.get("url") or task.get("source_id") or "",
                 source_metadata.get("source_type") or "video_url",
@@ -1394,7 +1514,7 @@ class TaskService(ClipEditingMixin):
         from ..ai import evaluate_additional_clips
         evaluation = await evaluate_additional_clips(
             transcript,
-            existing_clips,
+            [offset_clip_segment(clip, -part.start) for clip in existing_clips] if part else existing_clips,
             source_duration,
             clip_length=clip_length,
             instructions=instructions,
@@ -1412,110 +1532,114 @@ class TaskService(ClipEditingMixin):
         if max_clips and max_clips > 0:
             segments_to_render = segments_to_render[:max_clips]
 
-        # Resolve source video path
-        video_path = await self._resolve_source_video_path(task_id, task, source_metadata)
-        if not video_path or not video_path.exists():
-            return {
-                "can_generate": False,
-                "reason": "Original source video file is no longer available on the server to render new clips.",
-                "clips_added": 0,
-                "clips": [],
-            }
+        part_map = TimeMap((TimeSpan(part.start, part.end, 0),)) if part else None
+        async with self._additional_clip_source(task_id, task, source_metadata, part, checkpoint_payload.get('transcript_data')) as video_path:
+            if not video_path or not video_path.exists():
+                return {
+                    "can_generate": False,
+                    "reason": "Original source video file is no longer available on the server to render new clips.",
+                    "clips_added": 0,
+                    "clips": [],
+                }
 
-        clips_output_dir = Path(self.config.temp_dir) / "clips"
-        clips_output_dir.mkdir(parents=True, exist_ok=True)
+            clips_output_dir = Path(self.config.temp_dir) / "clips"
+            clips_output_dir.mkdir(parents=True, exist_ok=True)
 
-        campaign_creator = source_metadata.get("campaign_creator", "generic")
-        output_format = task.get("output_format", "vertical")
-        add_subtitles = task.get("add_subtitles", True)
-        font_family = task.get("font_family")
-        font_size = task.get("font_size")
-        font_color = task.get("font_color")
-        caption_template = task.get("caption_template", "default")
-        include_broll = bool(task.get("include_broll"))
+            campaign_creator = source_metadata.get("campaign_creator", "generic")
+            output_format = source_metadata.get("output_format", "vertical")
+            add_subtitles = source_metadata.get("add_subtitles", True)
+            font_family = task.get("font_family")
+            font_size = task.get("font_size")
+            font_color = task.get("font_color")
+            caption_template = task.get("caption_template", "default")
+            include_broll = bool(task.get("include_broll"))
 
-        new_clips = []
-        clip_ids_by_order = {clip["clip_order"]: clip["id"] for clip in existing_clips}
+            new_clips = []
+            clip_ids_by_order = {clip["clip_order"]: clip["id"] for clip in existing_clips}
 
-        for segment_model in segments_to_render:
-            segment = (
-                segment_model.model_dump()
-                if hasattr(segment_model, "model_dump")
-                else dict(segment_model)
-            )
-            virality = segment.get("virality") or {}
-            if hasattr(virality, "model_dump"):
-                virality = virality.model_dump()
-            segment_payload = {
-                "start_time": segment.get("start_time"),
-                "end_time": segment.get("end_time"),
-                "text": segment.get("text", ""),
-                "relevance_score": segment.get("relevance_score", 0.75),
-                "reasoning": segment.get("reasoning", ""),
-                "virality_score": virality.get("total_score", 0),
-                "hook_score": virality.get("hook_score", 0),
-                "engagement_score": virality.get("engagement_score", 0),
-                "value_score": virality.get("value_score", 0),
-                "shareability_score": virality.get("shareability_score", 0),
-                "hook_type": virality.get("hook_type"),
-                "hook_title": segment.get("hook_title"),
-                "hook_start_time": segment.get("hook_start_time"),
-                "hook_end_time": segment.get("hook_end_time"),
-            }
-
-            next_order = max(clip_ids_by_order, default=0) + 1
-            clip_info = await self.video_service.create_single_clip(
-                video_path,
-                segment_payload,
-                next_order - 1,
-                clips_output_dir,
-                font_family=font_family,
-                font_size=font_size,
-                font_color=font_color,
-                caption_template=caption_template,
-                output_format=output_format,
-                add_subtitles=add_subtitles,
-                include_broll=include_broll,
-                campaign_creator=campaign_creator,
-            )
-
-            if not clip_info:
-                continue
-
-            clip_id = await self.clip_repo.create_clip(
-                self.db,
-                task_id=task_id,
-                filename=clip_info["filename"],
-                file_path=clip_info["path"],
-                start_time=clip_info["start_time"],
-                end_time=clip_info["end_time"],
-                duration=clip_info["duration"],
-                text=segment_payload["text"],
-                relevance_score=segment_payload["relevance_score"],
-                clip_order=next_order,
-                video_url=f"/tasks/{task_id}/clips/{clip_info['filename']}",
-                virality_score=segment_payload["virality_score"],
-                hook_score=segment_payload["hook_score"],
-                engagement_score=segment_payload["engagement_score"],
-                value_score=segment_payload["value_score"],
-                shareability_score=segment_payload["shareability_score"],
-                hook_type=segment_payload["hook_type"],
-                hook_title=segment_payload["hook_title"],
-            )
-
-            clip_ids_by_order[next_order] = clip_id
-            new_clip_record = await self.clip_repo.get_clip_by_id(self.db, clip_id)
-            if new_clip_record:
-                new_clips.append(new_clip_record)
-
-            # Trigger social caption drafting for the newly generated clip
-            try:
-                from .social_content.generation import SocialContentGenerationService
-                await SocialContentGenerationService(self.db).generate_for_clip(
-                    user_id, task_id=task_id, clip_id=clip_id, provider="youtube"
+            for segment_model in segments_to_render:
+                segment = (
+                    segment_model.model_dump()
+                    if hasattr(segment_model, "model_dump")
+                    else dict(segment_model)
                 )
-            except Exception:
-                pass
+                virality = segment.get("virality") or {}
+                if hasattr(virality, "model_dump"):
+                    virality = virality.model_dump()
+                segment_payload = {
+                    "start_time": segment.get("start_time"),
+                    "end_time": segment.get("end_time"),
+                    "text": segment.get("text", ""),
+                    "relevance_score": segment.get("relevance_score", 0.75),
+                    "reasoning": segment.get("reasoning", ""),
+                    "virality_score": virality.get("total_score", 0),
+                    "hook_score": virality.get("hook_score", 0),
+                    "engagement_score": virality.get("engagement_score", 0),
+                    "value_score": virality.get("value_score", 0),
+                    "shareability_score": virality.get("shareability_score", 0),
+                    "hook_type": virality.get("hook_type"),
+                    "hook_title": segment.get("hook_title"),
+                    "hook_start_time": segment.get("hook_start_time"),
+                    "hook_end_time": segment.get("hook_end_time"),
+                }
+
+                next_order = max(clip_ids_by_order, default=0) + 1
+                clip_info = await self.video_service.create_single_clip(
+                    video_path,
+                    segment_payload,
+                    next_order - 1,
+                    clips_output_dir,
+                    font_family=font_family,
+                    font_size=font_size,
+                    font_color=font_color,
+                    caption_template=caption_template,
+                    output_format=output_format,
+                    add_subtitles=add_subtitles,
+                    include_broll=include_broll,
+                    campaign_creator=campaign_creator,
+                )
+
+                if not clip_info:
+                    continue
+
+                if part_map:
+                    absolute = offset_clip_segment(clip_info, part.start)
+                    clip_info = await run_in_thread(restore_clip_timeline, clip_info, part_map, absolute)
+
+                clip_id = await self.clip_repo.create_clip(
+                    self.db,
+                    task_id=task_id,
+                    filename=clip_info["filename"],
+                    file_path=clip_info["path"],
+                    start_time=clip_info["start_time"],
+                    end_time=clip_info["end_time"],
+                    duration=clip_info["duration"],
+                    text=segment_payload["text"],
+                    relevance_score=segment_payload["relevance_score"],
+                    clip_order=next_order,
+                    reasoning=segment_payload["reasoning"],
+                    virality_score=segment_payload["virality_score"],
+                    hook_score=segment_payload["hook_score"],
+                    engagement_score=segment_payload["engagement_score"],
+                    value_score=segment_payload["value_score"],
+                    shareability_score=segment_payload["shareability_score"],
+                    hook_type=segment_payload["hook_type"],
+                    hook_title=segment_payload["hook_title"],
+                )
+
+                clip_ids_by_order[next_order] = clip_id
+                new_clip_record = await self.clip_repo.get_clip_by_id(self.db, clip_id)
+                if new_clip_record:
+                    new_clips.append(new_clip_record)
+
+                # Trigger social caption drafting for the newly generated clip
+                try:
+                    from .social_content.generation import SocialContentGenerationService
+                    await SocialContentGenerationService(self.db).generate_for_clip(
+                        user_id, task_id=task_id, clip_id=clip_id, provider="youtube"
+                    )
+                except Exception:
+                    pass
 
         if new_clips:
             all_clip_ids = [clip_ids_by_order[order] for order in sorted(clip_ids_by_order)]

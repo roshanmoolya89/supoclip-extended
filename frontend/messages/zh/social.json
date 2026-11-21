@@ -63,6 +63,7 @@
   "hashtags": "话题标签",
   "hashtagsPlaceholder": "播客, 片段, 短视频",
   "visibilityLabel": "可见性",
+  "instagramVisibilityHint": "遵循 Instagram 账户可见性设置",
   "tiktokPrivate": "TikTok 会检查你的已连接账号允许的可见性选项。",
   "scheduleLater": "稍后发布",
   "scheduleHint": "在指定时间发布。",
@@ -153,5 +154,12 @@
   "copiedPost": "文案和标签已复制到剪贴板",
   "copiedHashtags": "标签已复制到剪贴板",
   "noCaptionsYet": "此片段尚未生成文案。",
-  "captionSuccess": "文案生成成功。"
+  "captionSuccess": "文案生成成功。",
+  "staggerMode": "交错模式",
+  "staggerPerAccount": "按账户",
+  "staggerGlobal": "全局序列",
+  "staggerPerAccountDesc": "每个账户从基准时间开始并依次交错后续片段",
+  "staggerGlobalDesc": "跨所有账户按顺序交错所有帖子",
+  "conflictPrevention": "防止排期冲突",
+  "conflictAutoResolved": "如果已有计划的帖子，则自动顺延"
 }

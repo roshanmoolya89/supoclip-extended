@@ -4,6 +4,31 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-21
+
+- **Improved:** Full YouTube highlights batches can reuse one transcript and preserve complete moments across adjacent source parts. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** YouTube highlights can analyze audio first for a selected section or a split recording, then download video for the chosen moments. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Long YouTube videos can be processed in sections on servers that can download them directly, even without a YouTube proxy or shared media storage. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-11-19
+
+- **Fixed:** The composer explains when a recording exceeds the server’s duration limit or is still in progress. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** The clip composer shows a video link’s verified duration and estimated part counts for long recordings before you start processing. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Choose a time range from a long video or process the full recording in 60- or 90-minute parts. Track the parts together, retry failures, and find each clip at its timestamp in the original recording. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Instagram Reel publishing links now return video metadata promptly when the platform checks a clip before downloading it. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Instagram account discovery now skips entries without an account ID so SupoClip can connect to an eligible account for Reel publishing. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-11-18
+
+- **Fixed:** Choosing "No campaign" when creating or updating tasks now strictly opts out of campaign rules, preventing account default campaigns from automatically overriding explicitly unassigned tasks or rewriting task campaigns during social copy generation. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Expanded editor caption typography to support Montserrat (`Montserrat-Variable-wght`), ensuring that clips generated with the MISFITZ campaign template preserve their original fonts and display matching typography in both editor canvas previews and export renders. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-11-17
+
+- **New:** Multi-account campaign scheduling with conflict prevention and intelligent post staggering. When scheduling batches across multiple accounts, creators can stagger posts per-account or globally to prevent platform flood rate-limits, while automatic conflict detection prevents overlapping posts and auto-resolves scheduling collisions to the next available slot. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Advanced campaign analytics aggregate audience engagement, views, likes, comments, shares, engagement rates, and predicted virality scores grouped by campaign. In Analytics, creators can filter the entire dashboard by campaign or review a side-by-side campaign performance table, while Campaign settings surface live clip performance badges and direct links to analytics. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Instagram Reels publishing integration with asynchronous media container lifecycle, pre-upload video specification validation, and atomic concurrency locking to prevent duplicate Reels. In Settings → Socials, creators can connect Professional (Business or Creator) Instagram accounts and publish Reels directly from tasks or batch publishers with automatic account-level visibility. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
 ## 2026-11-16
 
 - **Fixed:** Exporting a clip while its clips are being regenerated no longer hangs and then fails. You're asked to try again in a moment, and if the clip was replaced you're told it's gone. ([#419](https://github.com/FujiwaraChoki/supoclip/pull/419))

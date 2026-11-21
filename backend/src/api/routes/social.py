@@ -229,10 +229,34 @@ async def create_post(request: Request, db: AsyncSession = Depends(get_db)):
             hashtags=hashtags,
             privacy_level=body.get("privacy_level"),
             scheduled_for=body.get("scheduled_for"),
+            prevent_conflicts=bool(body.get("prevent_conflicts", True)),
+            auto_resolve_conflicts=bool(body.get("auto_resolve_conflicts", True)),
+            conflict_buffer_seconds=int(body.get("conflict_buffer_seconds") or 300),
         )
     except SocialError as exc:
         raise _http_error(exc)
     return {"post": post}
+
+
+@router.get("/schedule/check-conflicts")
+async def check_schedule_conflicts(
+    social_account_id: str,
+    scheduled_for: str,
+    request: Request,
+    buffer_seconds: int = 300,
+    db: AsyncSession = Depends(get_db),
+):
+    """Check whether a target time conflicts with existing scheduled posts on an account."""
+    user_id = await _allowed_user_id(request, db)
+    try:
+        return await _service(request, db).check_schedule_conflicts(
+            user_id,
+            social_account_id=social_account_id,
+            scheduled_for=scheduled_for,
+            buffer_seconds=buffer_seconds,
+        )
+    except SocialError as exc:
+        raise _http_error(exc)
 
 
 @router.post("/posts/batch")
@@ -247,10 +271,18 @@ async def create_posts_batch(request: Request, db: AsyncSession = Depends(get_db
     if isinstance(raw_body, list):
         items = raw_body
         stagger_seconds = 0
+        stagger_mode = "per_account"
+        prevent_conflicts = True
+        auto_resolve_conflicts = True
+        conflict_buffer_seconds = 300
         task_id = None
     elif isinstance(raw_body, dict):
         items = raw_body.get("posts") or raw_body.get("items") or []
         stagger_seconds = int(raw_body.get("stagger_seconds") or 0)
+        stagger_mode = str(raw_body.get("stagger_mode") or "per_account")
+        prevent_conflicts = bool(raw_body.get("prevent_conflicts", True))
+        auto_resolve_conflicts = bool(raw_body.get("auto_resolve_conflicts", True))
+        conflict_buffer_seconds = int(raw_body.get("conflict_buffer_seconds") or 300)
         task_id = raw_body.get("task_id")
     else:
         raise HTTPException(status_code=422, detail="Request body must be an object or a list")
@@ -263,24 +295,39 @@ async def create_posts_batch(request: Request, db: AsyncSession = Depends(get_db
         user_id,
         items,
         stagger_seconds=stagger_seconds,
+        stagger_mode=stagger_mode,
+        prevent_conflicts=prevent_conflicts,
+        auto_resolve_conflicts=auto_resolve_conflicts,
+        conflict_buffer_seconds=conflict_buffer_seconds,
         task_id=task_id,
     )
 
 
 @router.get("/performance")
-async def get_performance(request: Request, db: AsyncSession = Depends(get_db)):
+async def get_performance(
+    request: Request,
+    campaign_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+):
     """Aggregate audience performance, grouped the same way the AI uses it."""
     user_id = await _allowed_user_id(request, db)
-    return await _service(request, db).get_performance_summary(user_id)
+    return await _service(request, db).get_performance_summary(
+        user_id, campaign_id=campaign_id
+    )
 
 
 @router.get("/performance/timeseries")
 async def get_views_timeseries(
-    request: Request, db: AsyncSession = Depends(get_db), days: int = 30
+    request: Request,
+    campaign_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    days: int = 30,
 ):
     """Daily new views across the user's published posts, for the analytics chart."""
     user_id = await _allowed_user_id(request, db)
-    return await _service(request, db).get_views_timeseries(user_id, days=days)
+    return await _service(request, db).get_views_timeseries(
+        user_id, days=days, campaign_id=campaign_id
+    )
 
 
 @router.get("/posts/{post_id}")
@@ -340,6 +387,7 @@ async def delete_post(post_id: str, request: Request, db: AsyncSession = Depends
 # Public media (Instagram fetches the video from a URL)
 # ----------------------------------------------------------------------
 @router.get("/media/{media_token}")
+@router.head("/media/{media_token}", include_in_schema=False)
 async def get_public_media(
     media_token: str, request: Request, db: AsyncSession = Depends(get_db, scope="function")
 ):

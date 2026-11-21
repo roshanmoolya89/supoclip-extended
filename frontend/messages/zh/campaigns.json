@@ -12,7 +12,12 @@
     "defaultBadge": "默认",
     "setDefault": "设为默认",
     "edit": "编辑",
-    "delete": "删除"
+    "delete": "删除",
+    "viewAnalytics": "查看分析",
+    "views": "{count, plural, one {{formatted} 次观看} other {{formatted} 次观看}}",
+    "posts": "{count, plural, one {# 个片段} other {# 个片段}}",
+    "engagement": "{rate} 互动率",
+    "virality": "{score} 病毒度"
   },
   "deleteConfirm": "删除营销活动“{name}”？使用它的任务仍可正常运行，已生成的内容会保留。",
   "form": {

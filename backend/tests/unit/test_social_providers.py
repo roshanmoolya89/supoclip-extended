@@ -1,11 +1,12 @@
 import json
+import os
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from src.config import Config
 from src.social.base import SocialProviderError, build_caption
-from src.social.instagram import InstagramProvider
+from src.social.instagram import InstagramProvider, validate_instagram_video
 from src.social.registry import get_provider, list_provider_status
 from src.social.tiktok import TikTokProvider
 from src.social.youtube import YouTubeProvider
@@ -58,6 +59,8 @@ def _config(**overrides) -> Config:
     config.tiktok_client_secret = "tt-secret"
     config.instagram_app_id = "ig-app"
     config.instagram_app_secret = "ig-secret"
+    config.instagram_config_id = None
+    config.instagram_oauth_uri = None
     for key, value in overrides.items():
         setattr(config, key, value)
     return config
@@ -192,6 +195,163 @@ def test_youtube_metrics_and_reauth_detection():
 # ----------------------------------------------------------------------
 # TikTok
 # ----------------------------------------------------------------------
+def test_instagram_authorize_url_requests_instagram_login_scopes():
+    provider = InstagramProvider(_config(), session=FakeSession({}))
+    url = provider.build_authorize_url(state="ig-state", redirect_uri="https://app/cb")
+    query = parse_qs(urlparse(url).query)
+    assert query["client_id"] == ["ig-app"]
+    assert query["state"] == ["ig-state"]
+    assert set(query["scope"][0].split(",")) == {
+        "instagram_business_basic",
+        "instagram_business_content_publishing",
+        "instagram_business_manage_insights",
+    }
+
+
+def test_instagram_unified_login_authorize_url_with_config_id():
+    provider = InstagramProvider(
+        _config(instagram_config_id="cfg-123"), session=FakeSession({})
+    )
+    assert provider.is_unified_login is True
+    url = provider.build_authorize_url(state="meta-state", redirect_uri="https://app/cb")
+    assert "facebook.com" in url
+    query = parse_qs(urlparse(url).query)
+    assert query["client_id"] == ["ig-app"]
+    assert query["config_id"] == ["cfg-123"]
+    assert query["state"] == ["meta-state"]
+    assert query["redirect_uri"] == ["https://app/cb"]
+    assert "scope" not in query
+
+
+def test_instagram_unified_login_authorize_url_with_oauth_uri_template():
+    template = "https://www.facebook.com/dialog/oauth?client_id=123&config_id=456&display=popup&override_default_response_type=true&redirect_uri=https%3A%2F%2Fold%2Fcb&response_type=code&state=%3CSTATE%3E&prompt=login"
+    provider = InstagramProvider(
+        _config(instagram_app_id="app-999", instagram_config_id="cfg-888", instagram_oauth_uri=template),
+        session=FakeSession({}),
+    )
+    url = provider.build_authorize_url(state="fresh-state", redirect_uri="https://fresh/cb")
+    query = parse_qs(urlparse(url).query)
+    assert query["client_id"] == ["app-999"]
+    assert query["config_id"] == ["cfg-888"]
+    assert query["display"] == ["popup"]
+    assert query["prompt"] == ["login"]
+    assert query["override_default_response_type"] == ["true"]
+    assert query["redirect_uri"] == ["https://fresh/cb"]
+    assert query["state"] == ["fresh-state"]
+
+
+def test_instagram_unified_login_token_exchange():
+    session = FakeSession({
+        ("GET", "graph.facebook.com/v21.0/oauth/access_token"): [
+            FakeResponse(200, {"access_token": "short-tok", "token_type": "bearer"}),
+            FakeResponse(200, {"access_token": "long-tok", "token_type": "bearer", "expires_in": 5184000}),
+        ]
+    })
+    provider = InstagramProvider(
+        _config(instagram_config_id="cfg-123"), session=session
+    )
+    tokens = provider.exchange_code(code="fb-code", redirect_uri="https://app/cb")
+    assert tokens.access_token == "long-tok"
+    assert tokens.refresh_token == "long-tok"
+    assert tokens.raw.get("unified_login") is True
+    assert len(session.calls) == 2
+    first_params = session.calls[0][2]["params"]
+    assert first_params["code"] == "fb-code"
+    assert first_params["client_id"] == "ig-app"
+    second_params = session.calls[1][2]["params"]
+    assert second_params["grant_type"] == "fb_exchange_token"
+    assert second_params["fb_exchange_token"] == "short-tok"
+
+
+def test_instagram_unified_login_fetch_profile_assigned_account():
+    session = FakeSession({
+        ("GET", "/me/assigned_instagram_accounts"): FakeResponse(
+            200,
+            {
+                "data": [
+                    {
+                        "id": "178414999999",
+                        "username": "unified_creator",
+                        "name": "Unified Creator",
+                        "profile_picture_url": "https://cdn.example/pfp.jpg",
+                    }
+                ]
+            },
+        )
+    })
+    provider = InstagramProvider(
+        _config(instagram_config_id="cfg-123"), session=session
+    )
+    profile = provider.fetch_profile("fb-token")
+    assert profile.external_account_id == "178414999999"
+    assert profile.username == "unified_creator"
+    assert profile.display_name == "Unified Creator"
+    assert profile.metadata.get("ig_user_id") == "178414999999"
+    assert profile.metadata.get("unified_login") is True
+
+
+def test_instagram_unified_login_fetch_profile_pages_fallback():
+    session = FakeSession({
+        ("GET", "/me/assigned_instagram_accounts"): FakeResponse(
+            200, {"data": [{"username": "missing_account_id"}]}
+        ),
+        ("GET", "/me/accounts"): FakeResponse(
+            200,
+            {
+                "data": [
+                    {
+                        "id": "page-1",
+                        "name": "Page 1",
+                        "instagram_business_account": {
+                            "id": "178414888888",
+                            "username": "page_ig_account",
+                            "name": "Page Instagram",
+                            "profile_picture_url": "https://cdn.example/page_pfp.jpg",
+                        },
+                    }
+                ]
+            },
+        ),
+    })
+    provider = InstagramProvider(
+        _config(instagram_config_id="cfg-123"), session=session
+    )
+    profile = provider.fetch_profile("fb-token")
+    assert profile.external_account_id == "178414888888"
+    assert profile.username == "page_ig_account"
+    assert profile.metadata.get("ig_user_id") == "178414888888"
+
+
+def test_instagram_unified_login_publish_and_complete():
+    from src.social.base import PublishRequest
+
+    session = FakeSession({
+        ("POST", "/178414999999/media_publish"): FakeResponse(200, {"id": "reel-fb-1"}),
+        ("POST", "/178414999999/media"): FakeResponse(200, {"id": "container-fb-1"}),
+        ("GET", "/container-fb-1"): FakeResponse(200, {"status_code": "FINISHED", "status": "Finished"}),
+        ("GET", "/reel-fb-1"): FakeResponse(200, {"permalink": "https://instagram.com/reel/fb1"}),
+    })
+    provider = InstagramProvider(
+        _config(instagram_config_id="cfg-123"), session=session
+    )
+    req = PublishRequest(
+        file_path="",
+        title="Reel Title",
+        caption="Reel Caption",
+        hashtags=["test"],
+        privacy_level="public",
+        public_media_url="https://app.test/media.mp4",
+        account_metadata={"ig_user_id": "178414999999"},
+    )
+    result = provider.publish("fb-token", req)
+    assert result.pending_handle == "container-fb-1"
+    assert "graph.facebook.com" in session.calls[0][1]
+
+    completed = provider.complete_publish("fb-token", "container-fb-1", ig_user_id="178414999999")
+    assert completed.external_post_id == "reel-fb-1"
+    assert completed.external_url == "https://instagram.com/reel/fb1"
+
+
 def test_tiktok_authorize_url_uses_pkce():
     provider = TikTokProvider(_config(), session=FakeSession({}))
     assert provider.uses_pkce is True
@@ -425,7 +585,8 @@ def test_instagram_requires_public_media_url(clip_file):
         )
 
 
-def test_instagram_publish_polls_container_then_publishes(clip_file):
+def test_instagram_publish_returns_pending_container_and_resolve_pending_publishes(clip_file, monkeypatch):
+    monkeypatch.setattr("src.social.instagram.validate_instagram_video", lambda _: None)
     session = FakeSession(
         {
             ("POST", "/me/media_publish"): FakeResponse(200, {"id": "media-9"}),
@@ -451,11 +612,11 @@ def test_instagram_publish_polls_container_then_publishes(clip_file):
             public_media_url="https://app.example/api/social/media/tok",
         ),
     )
-    assert result.external_post_id == "media-9"
-    assert result.external_url == "https://instagram.com/reel/abc"
+    # publish returns pending handle without blocking
+    assert result.pending_handle == "container-1"
+    assert result.external_post_id is None
 
     create_call = next(call for call in session.calls if call[1].endswith("/me/media"))
-    # Tokens travel in the Authorization header, never in URLs or form bodies.
     for _method, _url, kwargs in session.calls:
         assert kwargs["headers"]["Authorization"] == "Bearer token"
         assert "access_token" not in (kwargs.get("params") or {})
@@ -463,6 +624,39 @@ def test_instagram_publish_polls_container_then_publishes(clip_file):
     assert create_call[2]["data"]["media_type"] == "REELS"
     assert create_call[2]["data"]["video_url"] == "https://app.example/api/social/media/tok"
     assert create_call[2]["data"]["caption"] == "Caption\n\n#reels"
+
+    # resolve_pending polls and completes publish once container is ready
+    assert provider.resolve_pending("token", "container-1") is None
+    published = provider.resolve_pending("token", "container-1")
+    assert published is not None
+    assert published.external_post_id == "media-9"
+    assert published.external_url == "https://instagram.com/reel/abc"
+
+
+def test_instagram_resolve_pending_handles_error_and_expired():
+    for terminal_status in ("ERROR", "EXPIRED"):
+        session = FakeSession({
+            ("GET", "/container-1"): FakeResponse(200, {"status_code": terminal_status, "status": f"Video {terminal_status}"})
+        })
+        provider = InstagramProvider(_config(), session=session)
+        with pytest.raises(SocialProviderError) as exc:
+            provider.resolve_pending("token", "container-1")
+        assert exc.value.rejected is True
+        assert terminal_status in str(exc.value)
+
+
+def test_instagram_rate_limit_mapping():
+    session = FakeSession({
+        ("POST", "/me/media"): FakeResponse(400, {"error": {"message": "User has reached publishing limit", "code": 80002}})
+    })
+    provider = InstagramProvider(_config(), session=session)
+    from src.social.base import PublishRequest
+    with pytest.raises(SocialProviderError) as exc:
+        provider.publish("token", PublishRequest(
+            file_path="", title="t", caption="c", hashtags=[], privacy_level="public", public_media_url="https://media/x"
+        ))
+    assert exc.value.retryable is True
+    assert "rate limit" in str(exc.value).lower()
 
 
 def test_instagram_metrics_fall_back_between_metric_sets():
@@ -578,8 +772,9 @@ def test_youtube_timeout_after_sending_the_video_is_outcome_unknown(clip_file):
     assert exc.value.retryable is True
 
 
-def test_instagram_timeout_on_media_publish_is_outcome_unknown(clip_file):
+def test_instagram_timeout_on_media_publish_is_outcome_unknown():
     import requests
+    from src.social.base import redacted_errors, PublishRequest
 
     def session(**routes):
         return RaisingSession({
@@ -588,19 +783,20 @@ def test_instagram_timeout_on_media_publish_is_outcome_unknown(clip_file):
             ("GET", "/container-1"): FakeResponse(200, {"status_code": "FINISHED"}),
         })
 
-    request = _request(clip_file, privacy_level="public", public_media_url="https://media/x")
     provider = InstagramProvider(
         _config(), session=session(publish=requests.ConnectionError("reset")), sleep=lambda _: None
     )
     with pytest.raises(SocialProviderError) as exc:
-        _publish(provider, request)
+        redacted_errors(provider.complete_publish)("token", "container-1")
     assert exc.value.outcome_unknown is True
 
     provider = InstagramProvider(
         _config(), session=session(create=requests.ReadTimeout("slow")), sleep=lambda _: None
     )
     with pytest.raises(SocialProviderError) as exc:
-        _publish(provider, request)
+        _publish(provider, PublishRequest(
+            file_path="", title="t", caption="c", hashtags=[], privacy_level="public", public_media_url="https://media/x"
+        ))
     assert exc.value.outcome_unknown is False
     assert exc.value.retryable is True
 
@@ -706,3 +902,94 @@ def test_tiktok_profile_only_requests_basic_scope_fields():
     assert profile.external_account_id == "o1"
     assert profile.display_name == "Creator"
     assert profile.username is None
+
+
+# ----------------------------------------------------------------------
+# Instagram Video Validation
+# ----------------------------------------------------------------------
+def test_validate_instagram_video_missing_and_empty(tmp_path):
+    with pytest.raises(SocialProviderError, match="Video file not found"):
+        validate_instagram_video(str(tmp_path / "nonexistent.mp4"))
+
+    empty = tmp_path / "empty.mp4"
+    empty.write_bytes(b"")
+    with pytest.raises(SocialProviderError, match="Video file is empty"):
+        validate_instagram_video(str(empty))
+
+
+def test_validate_instagram_video_exceeds_size(tmp_path, monkeypatch):
+    dummy = tmp_path / "big.mp4"
+    dummy.write_bytes(b"0" * 10)
+    # Mock stat to report > 1 GB
+    original_stat = os.stat
+    monkeypatch.setattr(
+        os, "stat",
+        lambda path, *args, **kwargs: (
+            type("StatResult", (), {"st_size": 1024 * 1024 * 1024 + 1, "st_mode": 33188})()
+            if str(path) == str(dummy)
+            else original_stat(path, *args, **kwargs)
+        )
+    )
+    with pytest.raises(SocialProviderError, match="exceeds Instagram's 1 GB limit"):
+        validate_instagram_video(str(dummy))
+
+
+def test_validate_instagram_video_duration_boundaries(tmp_path, monkeypatch):
+    video = tmp_path / "test.mp4"
+    video.write_bytes(b"0" * 100)
+
+    # Duration < 3.0s
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", lambda _: 2.9)
+    with pytest.raises(SocialProviderError, match="at least 3 seconds"):
+        validate_instagram_video(str(video))
+
+    # Duration > 900.0s
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", lambda _: 900.1)
+    with pytest.raises(SocialProviderError, match="must not exceed 15 minutes"):
+        validate_instagram_video(str(video))
+
+
+def test_validate_instagram_video_dimension_and_ratio_boundaries(tmp_path, monkeypatch):
+    video = tmp_path / "test.mp4"
+    video.write_bytes(b"0" * 100)
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", lambda _: 15.0)
+
+    # Width < 500
+    monkeypatch.setattr("src.social.instagram.ffprobe_video_size", lambda _: (499, 888))
+    with pytest.raises(SocialProviderError, match="minimum width of 500px"):
+        validate_instagram_video(str(video))
+
+    # Ratio outside 0.01 to 10.0
+    monkeypatch.setattr("src.social.instagram.ffprobe_video_size", lambda _: (1000, 50))  # ratio = 20.0
+    with pytest.raises(SocialProviderError, match="aspect ratio must be between 0.01:1 and 10:1"):
+        validate_instagram_video(str(video))
+
+
+def test_validate_instagram_video_corrupt_probe(tmp_path, monkeypatch):
+    video = tmp_path / "test.mp4"
+    video.write_bytes(b"0" * 100)
+
+    def fail_duration(_):
+        raise RuntimeError("ffprobe failed")
+
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", fail_duration)
+    with pytest.raises(SocialProviderError, match="Could not inspect video duration"):
+        validate_instagram_video(str(video))
+
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", lambda _: 15.0)
+
+    def fail_size(_):
+        raise RuntimeError("no video stream")
+
+    monkeypatch.setattr("src.social.instagram.ffprobe_video_size", fail_size)
+    with pytest.raises(SocialProviderError, match="Could not inspect video dimensions"):
+        validate_instagram_video(str(video))
+
+
+def test_validate_instagram_video_valid_passes(tmp_path, monkeypatch):
+    video = tmp_path / "valid.mp4"
+    video.write_bytes(b"0" * 100)
+    monkeypatch.setattr("src.social.instagram.ffprobe_duration", lambda _: 30.0)
+    monkeypatch.setattr("src.social.instagram.ffprobe_video_size", lambda _: (1080, 1920))
+    # Should complete without raising
+    validate_instagram_video(str(video))

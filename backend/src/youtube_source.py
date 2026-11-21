@@ -1197,6 +1197,8 @@ def materialize_clip_source(
     duration: Optional[float] = None,
     audio_path: Optional[Path] = None,
     quality: Optional[str] = None,
+    padding: Optional[float] = None,
+    allow_direct: bool = False,
 ) -> Path:
     """Build a render file that covers the selected segments.
 
@@ -1210,7 +1212,7 @@ def materialize_clip_source(
     directory = cache_dir_for(video_id, runtime)
     needed = merge_ranges(
         ranges_from_segments(segments),
-        padding=float(runtime.youtube_section_padding_seconds),
+        padding=float(runtime.youtube_section_padding_seconds) if padding is None else padding,
         duration=duration,
     )
     if not needed:
@@ -1229,7 +1231,8 @@ def materialize_clip_source(
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
 
-        if gaps and not proxy_configured(runtime):
+        direct = not proxy_configured(runtime)
+        if gaps and direct and not allow_direct:
             raise PartialDownloadUnavailable("Section download requires YOUTUBE_PROXY_URL")
 
         # Recheck and fill gaps under the same lock so a waiting job reuses
@@ -1238,7 +1241,7 @@ def materialize_clip_source(
             filename = _range_filename(gap_start, gap_end)
             target = directory / filename
             _path, media_start, media_end = download_section_file(
-                url, video_id, gap_start, gap_end, target, task_id=task_id, budget=counter,
+                url, video_id, gap_start, gap_end, target, task_id=task_id, budget=counter, direct=direct,
             )
             manifest = _load_manifest(directory, video_id)
             manifest["ranges"] = [

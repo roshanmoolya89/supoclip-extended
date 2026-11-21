@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Loader2, Megaphone, Plus, Sparkles, Star, Trash2 } from "lucide-react";
+import { BarChart3, Loader2, Megaphone, Plus, Sparkles, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,7 @@ import {
   type Campaign,
   type CampaignPayload,
 } from "@/lib/campaigns";
+import { formatMetric, formatPercent, type CampaignPerformance } from "@/lib/social";
 
 const SECTION_HEADING = "mb-3 text-sm font-medium uppercase tracking-wide text-muted-foreground";
 
@@ -187,6 +189,7 @@ function draftToPayload(draft: Draft): CampaignPayload {
 export default function CampaignsSettingsPage() {
   const t = useTranslations("campaigns");
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [analyticsMap, setAnalyticsMap] = useState<Record<string, CampaignPerformance>>({});
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null); // null list, "new" or campaign id
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -198,10 +201,23 @@ export default function CampaignsSettingsPage() {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/campaigns", { cache: "no-store" });
-      if (!response.ok) throw new Error(String(response.status));
-      const data = await response.json();
+      const [campaignsRes, analyticsRes] = await Promise.all([
+        fetch("/api/campaigns", { cache: "no-store" }),
+        fetch("/api/campaigns/analytics", { cache: "no-store" }).catch(() => null),
+      ]);
+      if (!campaignsRes.ok) throw new Error(String(campaignsRes.status));
+      const data = await campaignsRes.json();
       setCampaigns(data.campaigns ?? []);
+      if (analyticsRes && analyticsRes.ok) {
+        const analyticsData = await analyticsRes.json();
+        const map: Record<string, CampaignPerformance> = {};
+        for (const row of analyticsData.campaigns ?? []) {
+          if (row.campaign_id) {
+            map[row.campaign_id] = row;
+          }
+        }
+        setAnalyticsMap(map);
+      }
       setError(null);
     } catch {
       setError(t("list.loadFailed"));
@@ -446,6 +462,47 @@ export default function CampaignsSettingsPage() {
                 </Button>
               </div>
             </div>
+            {analyticsMap[campaign.id] && analyticsMap[campaign.id].posts > 0 ? (
+              <div className="mt-3 flex flex-wrap items-center gap-3 border-t pt-2.5 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {t("list.views", {
+                    count: analyticsMap[campaign.id].total_views ?? 0,
+                    formatted: formatMetric(analyticsMap[campaign.id].total_views),
+                  })}
+                </span>
+                <span>·</span>
+                <span>
+                  {t("list.posts", { count: analyticsMap[campaign.id].posts })}
+                </span>
+                {analyticsMap[campaign.id].avg_engagement_rate !== null && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {t("list.engagement", {
+                        rate: formatPercent(analyticsMap[campaign.id].avg_engagement_rate),
+                      })}
+                    </span>
+                  </>
+                )}
+                {analyticsMap[campaign.id].avg_predicted_score !== null && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {t("list.virality", {
+                        score: Math.round(analyticsMap[campaign.id].avg_predicted_score ?? 0),
+                      })}
+                    </span>
+                  </>
+                )}
+                <Link
+                  href={`/analytics?campaign=${campaign.id}`}
+                  className="ml-auto flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  <BarChart3 className="size-3.5" />
+                  <span>{t("list.viewAnalytics")}</span>
+                </Link>
+              </div>
+            ) : null}
           </div>
         ))}
       </div>

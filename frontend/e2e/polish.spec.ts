@@ -2,6 +2,11 @@ import { expect, test } from "@playwright/test";
 
 const generation = { id: "one", user_id: "user", source_title: "A conversation worth sharing", source_type: "youtube", status: "completed", clips_count: 1, created_at: "2026-09-16T10:00:00Z", updated_at: "2026-09-16T10:00:00Z" };
 const clip = { id: "clip", filename: "clip.mp4", clip_order: 1, duration: 12, start_time: "00:10", end_time: "00:22", text: "A clear idea deserves a clear explanation.", video_url: "/tasks/one/clips/clip/file", relevance_score: 0.8, virality_score: 75 };
+const sourcePreflight = (seconds: number) => ({
+  source_duration_seconds: seconds, part_limit_seconds: 5400, part_size_options_seconds: [3600, 5400],
+  range_download_capability: "efficient", requires_range: seconds > 5400,
+});
+const sourceLinkPlaceholder = "Paste a YouTube, Twitch, or Kick VOD/clip link";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: { session: { id: "session", userId: "user", expiresAt: "2099-01-01T00:00:00Z" }, user: { id: "user", name: "Alex", email: "alex@example.com", emailVerified: true } } }));
@@ -12,6 +17,7 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/tasks/one/clips/clip/file**", (route) => route.fulfill({ status: 404 }));
   // Workflows stay off unless a test turns them on, so the classic composer is what these tests see.
   await page.route("**/api/tasks/workflows", (route) => route.fulfill({ json: { enabled: false, workflows: [], topic_max_chars: 120, instructions_max_chars: 500 } }));
+  await page.route("**/api/tasks/source-preflight", (route) => route.fulfill({ json: sourcePreflight(600) }));
 });
 
 const workflowsInfo = {
@@ -47,10 +53,146 @@ test("full-frame framing can be selected and submitted on mobile", async ({ page
   await page.screenshot({ path: "test-results/full-frame-framing-mobile.png" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
-  await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await page.getByPlaceholder(sourceLinkPlaceholder).fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  await expect(page.getByText("Video duration 00:10:00")).toBeVisible();
   await page.getByRole("button", { name: "Generate clips", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
   expect(submitted?.output_format).toBe("vertical_fit");
+});
+
+test("long source composer opens an ordered batch on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));
+  await page.route(/\/api\/tasks\/?(\?.*)?$/, route => route.fulfill({ json: { tasks: [] } }));
+  await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
+  await page.route("**/api/service-status/video-downloads", route => route.fulfill({ json: { component: { status: "operational" } } }));
+  const batch = {
+    batch_id: "test-batch", source_title: "Eight-hour demo recording", source_duration_seconds: 28800, progress: 18,
+    status: "partially_failed", parts: Array.from({ length: 6 }, (_, part_index) => ({
+      task_id: `demo-${part_index}`, part_index, start_seconds: part_index * 5400,
+      end_seconds: Math.min((part_index + 1) * 5400, 28800), status: part_index === 0 ? "completed" : part_index === 1 ? "error" : "queued",
+      progress: part_index === 0 ? 100 : 0, progress_message: part_index === 1 ? "Download timed out." : null,
+    })),
+  };
+  let planning = true;
+  await page.route("**/api/tasks/batches/test-batch", route => route.fulfill({ json: planning ? {
+    ...batch,
+    status: "processing",
+    is_planning: true,
+    parts: batch.parts.map((part) => ({ ...part, status: "queued", progress: 0 })),
+  } : batch }));
+  await page.route("**/api/tasks/source-preflight", route => route.fulfill({ json: sourcePreflight(28800) }));
+  let creates = 0;
+  await page.route("**/api/tasks/create", async route => {
+    creates++;
+    const body = route.request().postDataJSON();
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    expect(body.source_processing).toEqual({ mode: "split_full_source", part_size_seconds: 5400 });
+    await route.fulfill({ json: batch });
+  });
+  await page.goto("/");
+  await page.getByPlaceholder(sourceLinkPlaceholder).fill("https://www.twitch.tv/videos/100654321");
+  await expect(page.getByText("Video duration 08:00:00")).toBeVisible();
+  await expect(page.getByText("About 8 parts at 60 minutes per part")).toBeVisible();
+  await expect(page.getByText("About 6 parts at 90 minutes per part")).toBeVisible();
+  await page.screenshot({ path: "test-results/source-preflight-mobile.png" });
+  await page.getByRole("button", { name: "Choose how to process" }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose what to process" });
+  expect(creates).toBe(0);
+  await dialog.getByRole("radio", { name: "Process the full video in parts" }).check();
+  await expect(dialog.getByText("6 parts")).toBeVisible();
+  await dialog.screenshot({ path: "test-results/long-source-composer.png" });
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "Start processing" }).click();
+  await expect(page).toHaveURL(/\/tasks\/batches\/test-batch$/);
+  await expect(page.getByRole("status").filter({ hasText: "Finding highlights across the recording" })).toBeVisible();
+  await page.screenshot({ path: "test-results/shared-transcript-planning.png", fullPage: true });
+  planning = false;
+  await expect(page.getByRole("heading", { name: batch.source_title })).toBeVisible();
+  await expect(page.getByText("07:30:00 – 08:00:00")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry part" })).toBeVisible();
+  await page.screenshot({ path: "test-results/long-source-batch.png", fullPage: true });
+});
+
+test("paste and blur check the latest link and temporary failures can be retried", async ({ page }) => {
+  const firstUrl = "https://www.twitch.tv/videos/100654321";
+  const secondUrl = "https://www.twitch.tv/videos/100654322";
+  const unavailableUrl = "https://www.twitch.tv/videos/100654323";
+  let releaseFirst = () => {};
+  const firstResponse = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let secondAttempts = 0;
+  await page.route("**/api/tasks/source-preflight", async (route) => {
+    const { url } = route.request().postDataJSON();
+    if (url === firstUrl) {
+      await firstResponse;
+      await route.fulfill({ json: sourcePreflight(28800) }).catch(() => {});
+      return;
+    }
+    if (url === unavailableUrl) {
+      await route.fulfill({ status: 422, json: { detail: { code: "VIDEO_UNAVAILABLE", message: "This video is private." } } });
+      return;
+    }
+    expect(url).toBe(secondUrl);
+    if (++secondAttempts === 1) {
+      await route.fulfill({ status: 503, json: { detail: { code: "VIDEO_METADATA_TIMEOUT", message: "The provider took too long to answer." } } });
+      return;
+    }
+    await route.fulfill({ json: sourcePreflight(900) });
+  });
+  await page.goto("/");
+  const link = page.getByPlaceholder(sourceLinkPlaceholder);
+  await link.evaluate((input: HTMLInputElement, value) => {
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, firstUrl);
+  await expect(page.getByText("Checking video duration…")).toBeVisible();
+  await link.fill(secondUrl);
+  await link.blur();
+  await expect(page.getByText("The provider took too long to answer.")).toBeVisible();
+  releaseFirst();
+  await page.getByRole("button", { name: "Retry check" }).click();
+  await expect(page.getByText("Video duration 00:15:00")).toBeVisible();
+  await expect(page.getByText("Video duration 08:00:00")).toHaveCount(0);
+  await link.clear();
+  await expect(page.getByText("Video duration 00:15:00")).toHaveCount(0);
+  await link.fill(unavailableUrl);
+  await expect(page.getByText("This video is private.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry check" })).toHaveCount(0);
+});
+
+test("an uploaded source shows a local estimate and reuses the upload on confirmation", async ({ page }) => {
+  const videoUrl = "upload://demo-video";
+  await page.route("**/api/upload/authorization", route => route.fulfill({ json: { directUpload: false, reason: "signed_backend_auth_required" } }));
+  let uploads = 0;
+  await page.route("**/api/upload", route => {
+    uploads++;
+    return route.fulfill({ json: { video_path: videoUrl } });
+  });
+  let submittedRange: unknown;
+  await page.route("**/api/tasks/create", route => {
+    const body = route.request().postDataJSON();
+    expect(body.source.url).toBe(videoUrl);
+    if (!body.source_processing) {
+      return route.fulfill({ status: 422, json: { detail: { ...sourcePreflight(7200), code: "SOURCE_RANGE_REQUIRED" } } });
+    }
+    submittedRange = body.source_processing;
+    return route.fulfill({ status: 503, json: { detail: "Try again." } });
+  });
+  await page.goto("/");
+  await page.locator("#video-upload").setInputFiles("public/clips/podcast-1.mp4");
+  await expect(page.getByText(/^Estimated duration 00:/)).toBeVisible();
+  await expect.poll(() => uploads).toBe(0);
+  await page.getByRole("button", { name: "Generate clips", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose what to process" });
+  await expect(dialog.getByText(/This video is 02:00:00/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByText("Video duration 02:00:00")).toBeVisible();
+  await page.getByRole("button", { name: "Choose how to process" }).click();
+  await dialog.getByRole("button", { name: "Start processing" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Try again.");
+  expect(submittedRange).toEqual({ mode: "single_range", range_start_seconds: 0, range_end_seconds: 5400 });
+  expect(uploads).toBe(1);
 });
 
 

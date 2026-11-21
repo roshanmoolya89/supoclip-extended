@@ -12,7 +12,12 @@
     "defaultBadge": "Standard",
     "setDefault": "Als Standard",
     "edit": "Bearbeiten",
-    "delete": "Löschen"
+    "delete": "Löschen",
+    "viewAnalytics": "Analysen anzeigen",
+    "views": "{count, plural, one {{formatted} Aufruf} other {{formatted} Aufrufe}}",
+    "posts": "{count, plural, one {# Clip} other {# Clips}}",
+    "engagement": "{rate} Interaktion",
+    "virality": "{score} Viralität"
   },
   "deleteConfirm": "Kampagne „{name}“ löschen? Aufgaben, die sie verwenden, funktionieren weiterhin, und die erzeugten Inhalte bleiben erhalten.",
   "form": {

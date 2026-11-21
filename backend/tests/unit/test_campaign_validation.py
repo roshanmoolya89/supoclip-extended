@@ -225,3 +225,101 @@ async def test_extract_rules_api_route(monkeypatch):
         data = resp.json()
         assert data["extracted"]["name"] == "Extracted Campaign"
         mock_service.extract_rules_from_brief.assert_awaited_once_with("raw brief text")
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_campaign_omitted_returns_default(monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.api.routes.tasks import _resolve_task_campaign
+    from src.services.campaign_service import CampaignService
+
+    db = AsyncMock()
+    monkeypatch.setattr(
+        CampaignService,
+        "get_default_campaign",
+        AsyncMock(return_value={"id": "camp-default", "name": "Default"}),
+    )
+
+    # When campaign_id is absent from payload, fall back to default
+    resolved = await _resolve_task_campaign(db, "user-1", None, has_campaign_field=False)
+    assert resolved == "camp-default"
+
+    # When no default exists, returns None
+    monkeypatch.setattr(
+        CampaignService,
+        "get_default_campaign",
+        AsyncMock(return_value=None),
+    )
+    resolved_none = await _resolve_task_campaign(db, "user-1", None, has_campaign_field=False)
+    assert resolved_none is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_campaign_explicit_null_opts_out(monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.api.routes.tasks import _resolve_task_campaign
+    from src.services.campaign_service import CampaignService
+
+    db = AsyncMock()
+    # User has an active default campaign
+    get_default = AsyncMock(return_value={"id": "camp-default", "name": "Default"})
+    monkeypatch.setattr(CampaignService, "get_default_campaign", get_default)
+
+    # Explicit null payload {"campaign_id": null} MUST return None (opt out!)
+    resolved = await _resolve_task_campaign(db, "user-1", None, has_campaign_field=True)
+    assert resolved is None
+    # get_default_campaign should not even be called
+    get_default.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_campaign_valid_id(monkeypatch):
+    from unittest.mock import AsyncMock
+    from src.api.routes.tasks import _resolve_task_campaign
+    from src.services.campaign_service import CampaignService
+
+    db = AsyncMock()
+    monkeypatch.setattr(
+        CampaignService,
+        "get_campaign",
+        AsyncMock(return_value={"id": "camp-123", "name": "Custom"}),
+    )
+
+    resolved = await _resolve_task_campaign(db, "user-1", "camp-123", has_campaign_field=True)
+    assert resolved == "camp-123"
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_campaign_validation_errors(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from src.api.routes.tasks import _resolve_task_campaign
+    from src.services.campaign_service import CampaignError, CampaignService
+
+    db = AsyncMock()
+
+    # Empty string -> 422
+    with pytest.raises(HTTPException) as exc_info:
+        await _resolve_task_campaign(db, "user-1", "", has_campaign_field=True)
+    assert exc_info.value.status_code == 422
+
+    # Whitespace only -> 422
+    with pytest.raises(HTTPException) as exc_info:
+        await _resolve_task_campaign(db, "user-1", "   ", has_campaign_field=True)
+    assert exc_info.value.status_code == 422
+
+    # Non-string -> 422
+    with pytest.raises(HTTPException) as exc_info:
+        await _resolve_task_campaign(db, "user-1", 12345, has_campaign_field=True)
+    assert exc_info.value.status_code == 422
+
+    # Campaign not found -> 404
+    from src.services.campaign_service import CampaignNotFound
+    monkeypatch.setattr(
+        CampaignService,
+        "get_campaign",
+        AsyncMock(side_effect=CampaignNotFound("Campaign not found")),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await _resolve_task_campaign(db, "user-1", "camp-nonexistent", has_campaign_field=True)
+    assert exc_info.value.status_code == 404

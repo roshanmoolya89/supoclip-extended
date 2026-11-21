@@ -147,6 +147,14 @@ async def test_settings_are_coerced_clamped_and_validated():
     assert len(notes) == 4  # accent, template, font, muted
 
 
+async def test_set_setting_accepts_montserrat_variable_wght():
+    result, notes = await apply(
+        {"type": "set", "setting": "captions.font", "value": "Montserrat-Variable-wght"}
+    )
+    assert result.captions.font == "Montserrat-Variable-wght"
+    assert notes == []
+
+
 async def test_caption_text_and_highlights_change_by_word_id():
     result, _ = await apply(
         {"type": "edit_words", "edits": [{"word_id": "w4", "text": "cycling"}, {"word_id": "missing", "text": "x"}]},

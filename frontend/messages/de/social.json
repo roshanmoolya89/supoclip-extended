@@ -63,6 +63,7 @@
   "hashtags": "Hashtags",
   "hashtagsPlaceholder": "podcast, clips, shorts",
   "visibilityLabel": "Sichtbarkeit",
+  "instagramVisibilityHint": "Folgt der Sichtbarkeit des Instagram-Kontos",
   "tiktokPrivate": "TikTok prüft, welche Sichtbarkeitsoptionen dein verbundenes Konto erlaubt.",
   "scheduleLater": "Für später planen",
   "scheduleHint": "Zu einer bestimmten Zeit veröffentlichen.",
@@ -153,5 +154,12 @@
   "copiedPost": "Unterschrift & Hashtags in die Zwischenablage kopiert",
   "copiedHashtags": "Hashtags in die Zwischenablage kopiert",
   "noCaptionsYet": "Noch keine Bildunterschriften für diesen Clip erstellt.",
-  "captionSuccess": "Bildunterschriften erfolgreich erstellt."
+  "captionSuccess": "Bildunterschriften erfolgreich erstellt.",
+  "staggerMode": "Staffelungsmodus",
+  "staggerPerAccount": "Pro Konto",
+  "staggerGlobal": "Globale Reihenfolge",
+  "staggerPerAccountDesc": "Jedes Konto startet zur Basiszeit und staffelt nachfolgende Clips",
+  "staggerGlobalDesc": "Staffelt alle Beiträge nacheinander über alle Konten",
+  "conflictPrevention": "Konflikte vermeiden",
+  "conflictAutoResolved": "Verschiebt Beiträge automatisch nach vorne, wenn bereits ein Beitrag geplant ist"
 }

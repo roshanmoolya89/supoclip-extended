@@ -7,8 +7,16 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from arq.constants import job_key_prefix
 
+from src.workers.ai_worker import AI_EDIT_QUEUE, AIWorkerSettings
 from src.workers.cron_worker import CRON_QUEUE_NAME, CronWorkerSettings
-from src.workers.run_workers import CRON_WORKER, VIDEO_WORKER, embed_cron_worker, worker_settings
+from src.workers.run_workers import (
+    AI_WORKER,
+    CRON_WORKER,
+    VIDEO_WORKER,
+    embed_ai_worker,
+    embed_cron_worker,
+    worker_settings,
+)
 from src.workers.tasks import WorkerSettings
 
 
@@ -17,8 +25,11 @@ def test_cron_jobs_are_not_on_the_video_worker():
     assert WorkerSettings.queue_name == "supoclip_tasks"
     assert CronWorkerSettings.queue_name == CRON_QUEUE_NAME
     assert CronWorkerSettings.queue_name != WorkerSettings.queue_name
+    assert AIWorkerSettings.queue_name == AI_EDIT_QUEUE
+    assert AIWorkerSettings.queue_name != WorkerSettings.queue_name
+    assert AIWorkerSettings.queue_name != CronWorkerSettings.queue_name
     jobs = CronWorkerSettings.cron_jobs
-    assert len(jobs) == 8
+    assert len(jobs) == 9
     assert [job.job_id for job in jobs] == [job.name for job in jobs]
     assert {job.job_id for job in jobs} == {
         "cron:check_media_storage",
@@ -27,6 +38,7 @@ def test_cron_jobs_are_not_on_the_video_worker():
         "cron:sweep_orphaned_media",
         "cron:copy_pending_uploads",
         "cron:dispatch_scheduled_social_posts",
+        "cron:dispatch_source_batch_jobs",
         "cron:refresh_social_metrics",
         "cron:process_cancellation_reviews",
     }
@@ -35,12 +47,18 @@ def test_cron_jobs_are_not_on_the_video_worker():
         assert job.coroutine.__name__ == job.job_id.split(":", 1)[1]
 
 
-def test_the_worker_process_embeds_cron_unless_asked_not_to():
+def test_the_worker_process_embeds_cron_and_ai_unless_asked_not_to():
     assert embed_cron_worker("0") is False
     assert embed_cron_worker("false") is False
     assert embed_cron_worker("1") is True
-    assert worker_settings(False) == [VIDEO_WORKER]
-    assert worker_settings(True) == [VIDEO_WORKER, CRON_WORKER]
+    assert embed_ai_worker("0") is False
+    assert embed_ai_worker("false") is False
+    assert embed_ai_worker("1") is True
+    assert worker_settings(False, False) == [VIDEO_WORKER]
+    assert worker_settings(True, False) == [VIDEO_WORKER, CRON_WORKER]
+    assert worker_settings(False, True) == [VIDEO_WORKER, AI_WORKER]
+    assert worker_settings(True, True) == [VIDEO_WORKER, CRON_WORKER, AI_WORKER]
+    assert worker_settings() == [VIDEO_WORKER, CRON_WORKER, AI_WORKER]
 
 
 @pytest.mark.asyncio

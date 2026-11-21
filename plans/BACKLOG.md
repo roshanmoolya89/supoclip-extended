@@ -6,22 +6,17 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 ## Priority Order
 
-### 1. In Progress
-*(None currently active)*
+### Next Up (High Priority)
+- **Long-recording verification** — [long video plan](active/long-video-range-and-splitting.md). Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration.
+
+### In Review
+- **Long video range selection and automatic splitting** — [active plan](active/long-video-range-and-splitting.md). Complete the full-length render and shared object-storage verification before archiving.
 
 ---
 
-## Priority Order
-
-### 1. Next Up (High Priority)
-1. **Advanced Campaign Analytics**:
-   - Aggregate virality performance and engagement statistics across connected platforms grouped by campaign.
-
----
-
-### 2. Backlog (Future & Planned)
-- **Multi-Account Campaign Scheduling**:
-   - Staggered publishing across multiple connected creator accounts with conflict prevention.
+### 3. Backlog (Future & Planned)
+- **Natural-break planner** — [deferred proposal](active/source-preflight-and-smart-splits.md). The inline duration check and part estimates are implemented. The existing highlight extractor already analyzes overlapping transcript windows.
+- **Instagram OAuth setup and live publishing validation** — [parked plan](active/instagram-oauth-setup.md). The test account was disabled. Resume when an eligible Instagram account is available.
 
 ---
 
@@ -29,6 +24,15 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
+| 2026-11-21 | Shared transcript for long YouTube batches | [Archived phases](archive/shared-youtube-transcript.md) | Enabled locally after verifying durable transcription and analysis, cross-boundary clip ownership, and cancellation. |
+| 2026-11-21 | Audio-first YouTube source parts | [Archived plan](archive/youtube-part-audio-first.md) | Verified audio first and selected video on a real long YouTube source, plus caption timing and reuse on retry. |
+| 2026-11-21 | Direct YouTube source parts | [Archived plan](archive/direct-youtube-source-parts.md) | Local preflight offers range and split choices without a proxy. Verified direct worker downloads at hour four and at the end of a long source. |
+| 2026-11-18 | Campaign Opt-out Semantics | [`plans/archive/campaign-opt-out-semantics.md`](archive/campaign-opt-out-semantics.md) | Fixed handling for `campaign_id: null` in task creation, resolving explicit opt-outs to None rather than falling back to account default campaigns, removed default campaign auto-mutation in social content generation, and prevented unattached export fallback. |
+| 2026-11-18 | Editor Font Expansion | [`plans/archive/editor-font-expansion.md`](archive/editor-font-expansion.md) | Added `Montserrat-Variable-wght` to `CaptionStyle.font` Literal and `FONTS`, enabling clips generated with `misfitz_campaign` to retain their fonts in editor state, render output, and canvas preview, and added Montserrat to the editor inspector dropdown. |
+| 2026-11-17 | Multi-Account Campaign Scheduling & Conflict Prevention | [`plans/archive/multi-account-campaign-scheduling.md`](archive/multi-account-campaign-scheduling.md) | Staggered multi-account scheduling (per-account or global sequence), conflict detection within configurable buffer window, automatic slot collision resolution, API endpoint GET /social/schedule/check-conflicts, and frontend MatrixReviewDialog & ClipPublisher controls with complete 6-locale i18n support. |
+| 2026-11-17 | Advanced Campaign Analytics | [`plans/archive/advanced-campaign-analytics.md`](archive/advanced-campaign-analytics.md) | Aggregated audience engagement, views, likes, comments, shares, engagement rates, and predicted virality scores grouped by campaign. Added campaign filter and breakdown table to Analytics dashboard, live performance metrics and deep-links on Campaign Settings cards, and endpoints `GET /campaigns/analytics`, `GET /campaigns/{id}/analytics`, and scoped `GET /social/performance`. |
+| 2026-11-17 | Instagram Reels Publishing Integration | [`plans/archive/instagram-reels-publishing.md`](archive/instagram-reels-publishing.md) | Refactored Instagram provider to asynchronous container lifecycle (`pending_handle`), added pre-upload video validation with ffprobe, implemented atomic compare-and-set claim locking in social repository to prevent duplicate publishing, updated clip publisher UI to reflect account visibility, and surfaced account type badges. |
+| 2026-11-17 | Post-Merge Campaign Regression Alignment | [`plans/archive/merge-campaign-regression-alignment.md`](archive/merge-campaign-regression-alignment.md) | Resolved 13 post-merge regressions: hoisted source validation, strict clip length 422s, restored hormozi THEBOLDFONT, aligned TikTok spec, creator mentions, AI worker queue isolation, and hermetic sqlite/agent tests. |
 | 2026-11-16 | Generate More Clips on Demand with AI Evaluation | [`plans/archive/generate-more-clips.md`](archive/generate-more-clips.md) | Evaluates transcript against existing clips and source duration. Cuts & appends new clips if viable, or returns an AI explanation if no further clips can be generated. |
 | 2026-11-16 | Campaign Smart Preset Lock in Composer | [`plans/archive/campaign-preset-lock-composer.md`](archive/campaign-preset-lock-composer.md) | Locked composer length, captions, and framing to active campaign rules with preset badges, notices, and default fallbacks; removed legacy Misfitz |
 | 2026-11-16 | Batch Export for Campaign Clips | [`plans/archive/batch-export-campaign-clips.md`](archive/batch-export-campaign-clips.md) | 1-click download of all rendered clips packaged with platform copy, individual platform text files, structured metadata, and transcripts in a ZIP |
