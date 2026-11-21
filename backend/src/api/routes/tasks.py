@@ -1283,6 +1283,13 @@ async def cancel_task_batch(batch_id: str, request: Request, db: AsyncSession = 
                     await signals.execute()
             except redis.RedisError:
                 logger.warning("Batch %s cancelled in PostgreSQL; Redis signalling unavailable", batch_id)
+        batch_source = await task_batch_repository.get_batch_source(db, batch_id)
+        pending_job = ((batch_source or {}).get("highlight_plan") or {}).get("gemini_batch")
+        if pending_job:
+            from ...services.gemini_highlight_batch import cancel_gemini_highlights
+
+            await db.commit()
+            await cancel_gemini_highlights(pending_job, config.google_api_key)
     return await task_batch_repository.get_batch(db, user_id, batch_id)
 
 

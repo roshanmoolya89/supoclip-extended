@@ -208,6 +208,7 @@ class Config:
 
         self.self_host = self._get_bool_env("SELF_HOST", True)
         self.youtube_shared_batch_transcript = self._get_bool_env("YOUTUBE_SHARED_BATCH_TRANSCRIPT", False)
+        self.youtube_gemini_batch_analysis = self._get_bool_env("YOUTUBE_GEMINI_BATCH_ANALYSIS", False)
         self.monetization_enabled = not self.self_host
         self.backend_auth_secret = self._get_optional_env("BACKEND_AUTH_SECRET")
         # Shared with the MCP server; enables its OAuth endpoints (/internal/mcp-oauth).

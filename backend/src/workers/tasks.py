@@ -156,8 +156,9 @@ async def process_video_task(
                 clip_length=clip_length,
             )
 
-            logger.info(f"Task {task_id} completed successfully")
-            await _request_creator_mentions(db, task_id)
+            if not (result.get("analysis_pending") or result.get("download_pending")):
+                logger.info(f"Task {task_id} completed successfully")
+                await _request_creator_mentions(db, task_id)
             return result
 
         except TaskRunBusy:

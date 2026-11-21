@@ -19,6 +19,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..ai_output import OutputFailure, completion_failure, validate_json_output
 from ..config import get_config
 from ..editor_document import EditDocument, TIME_EPSILON
 from .ai_edit_allowance_service import refund_ai_edit_usage
@@ -596,9 +597,9 @@ async def _plan_edit_ollama(context: str, model: str) -> EditPlan:
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError("Expected a model response object")
-        if payload.get("done_reason") == "length":
+        if completion_failure(payload.get("done_reason")):
             raise AIEditError("The AI's answer was incomplete. Try a smaller change.")
-        result = EditPlan.model_validate_json(payload["message"]["content"])
+        result = validate_json_output(payload["message"]["content"], EditPlan)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
             raise AIEditError("The local AI model isn't available. Check AI_EDIT_MODEL.") from None
@@ -648,9 +649,12 @@ async def plan_edit(context: str) -> EditPlan:
     except anthropic.APIStatusError as exc:
         logger.error("AI edit request failed with HTTP %s", exc.status_code)
         raise AIEditError("The AI service couldn't handle that request.") from None
-    if response.stop_reason == "refusal":
+    except ValidationError:
+        raise AIEditError("The AI's answer was invalid. Try a smaller change.") from None
+    failure = completion_failure(response.stop_reason)
+    if failure == OutputFailure.REFUSAL:
         raise AIEditError("The AI declined that request. Try rephrasing it.")
-    if response.stop_reason == "max_tokens" or response.parsed_output is None:
+    if failure or response.parsed_output is None:
         raise AIEditError("The AI's answer was incomplete. Try a smaller change.")
     plan = response.parsed_output
     logger.info(

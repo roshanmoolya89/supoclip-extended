@@ -72,6 +72,8 @@
   "backHome": "Zurück zur Startseite",
   "noClipsTitle": "Keine Clips erzeugt",
   "noClipsBody": "Die Generierung ist fertig, aber es wurden keine Clips erzeugt. Das Video hatte vielleicht keinen passenden Inhalt zum Schneiden.",
+  "noClipsInPartTitle": "Keine Clips in diesem Abschnitt",
+  "noClipsInPartBody": "Öffne die Übersicht, um die Ergebnisse für die gesamte Aufnahme zu sehen.",
   "tryAnother": "Anderes Video versuchen",
   "sortLabel": "Clips sortieren",
   "sort": {

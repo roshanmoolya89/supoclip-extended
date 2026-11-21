@@ -13,8 +13,9 @@ import logging
 import os
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from ..ai_output import OutputFailure, completion_failure
 from ..config import get_config
 from .evidence import ClipEvidence
 
@@ -96,10 +97,15 @@ async def _parse(system: str, content: list[dict[str, Any]], output_format: type
         raise JudgeUnavailable(f"model API returned HTTP {exc.status_code}") from None
     except (anthropic.APIConnectionError, anthropic.APITimeoutError):
         raise JudgeUnavailable("could not reach the model API") from None
-    if response.stop_reason == "refusal":
+    except ValidationError:
+        raise JudgeUnavailable("the model's answer did not match the expected format") from None
+    failure = completion_failure(response.stop_reason)
+    if failure == OutputFailure.REFUSAL:
         raise JudgeUnavailable("the model declined the request")
+    if failure:
+        raise JudgeUnavailable("the model did not finish its response")
     if response.parsed_output is None:
-        raise JudgeUnavailable(f"the model gave no usable answer ({response.stop_reason})")
+        raise JudgeUnavailable("the model gave no usable answer")
     logger.info("Cancellation review %s call: in %s, out %s tokens", output_format.__name__,
                 response.usage.input_tokens, response.usage.output_tokens)
     return response.parsed_output

@@ -817,6 +817,7 @@ class VideoService:
         *,
         saved_windows: dict[str, dict] | None = None,
         save_window: Callable[[str, dict], Awaitable[None]] | None = None,
+        batch_windows: Callable[[dict[str, str]], Awaitable[None]] | None = None,
     ) -> Any:
         """
         Analyze transcript with AI to find relevant segments.
@@ -833,6 +834,7 @@ class VideoService:
             include_reserve=True,
             **({"instructions": instructions} if instructions else {}),
             **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
+            **({"batch_windows": batch_windows} if batch_windows else {}),
         )
         logger.info(
             f"AI analysis complete: {len(relevant_parts.most_relevant_segments)} segments found"
@@ -1161,6 +1163,7 @@ class VideoService:
         transcript_data: dict | None = None,
         saved_windows: dict[str, dict] | None = None,
         save_window: Callable[[str, dict], Awaitable[None]] | None = None,
+        batch_windows: Callable[[dict[str, str]], Awaitable[None]] | None = None,
     ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
@@ -1224,6 +1227,7 @@ class VideoService:
                 clip_length=clip_length,
                 **({"instructions": instructions} if instructions else {}),
                 **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
+                **({"batch_windows": batch_windows} if batch_windows else {}),
             )
 
         await save_checkpoint({"analysis": {

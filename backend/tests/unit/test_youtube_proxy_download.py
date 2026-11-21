@@ -4,10 +4,15 @@ import json
 import logging
 import shutil
 import subprocess
+from contextlib import nullcontext
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from src import youtube_proxy, youtube_rate_limit
 from src.config import Config, set_config_override
 from src.observability import JsonLogFormatter
 from src.youtube_proxy import (
@@ -45,6 +50,61 @@ from src.clip_source_map import load_clip_source_ranges, save_clip_source_ranges
 
 PROXY = "http://user-session-{session}:pass@gw.example:823"
 VIDEO_ID = "abcdefghijk"
+
+
+def test_direct_download_respects_retry_after_and_shares_cooldown(monkeypatch):
+    from yt_dlp.networking.common import Response
+    from yt_dlp.networking.exceptions import HTTPError
+
+    url = f"https://www.youtube.com/watch?v={VIDEO_ID}"
+    response = Response(BytesIO(), url, {"Retry-After": "90"}, status=429)
+    client = SimpleNamespace(urlopen=Mock(side_effect=HTTPError(response)))
+    build_client = Mock(return_value=nullcontext(client))
+    check = Mock()
+    extend = Mock(return_value=90)
+    monkeypatch.setattr("yt_dlp.YoutubeDL", build_client)
+    monkeypatch.setattr(youtube_proxy, "check_cooldown", check)
+    monkeypatch.setattr(youtube_proxy, "extend_cooldown", extend)
+    budget = ByteBudget(1000, respect_rate_limits=True)
+    options = download_options("task", VIDEO_ID, budget, direct=True)
+
+    with pytest.raises(youtube_rate_limit.YouTubeRateLimited) as limited:
+        with youtube_proxy._proxy_client(options) as downloader:
+            downloader.urlopen(url)
+
+    check.assert_called_once_with(VIDEO_ID)
+    extend.assert_called_once_with(90)
+    assert limited.value.upstream
+    assert limited.value.retry_seconds == 90
+    assert response.closed
+
+    check.side_effect = youtube_rate_limit.YouTubeRateLimited(51, upstream=False)
+    with pytest.raises(youtube_rate_limit.YouTubeRateLimited) as waiting:
+        with youtube_proxy._proxy_client(options):
+            pytest.fail("A cooling-down download must not open a network client")
+    assert not waiting.value.upstream
+    assert waiting.value.retry_seconds == 51
+    build_client.assert_called_once()
+    extend.assert_called_once()
+
+
+def test_direct_download_reports_sign_in_separately(monkeypatch):
+    from yt_dlp.utils import DownloadError
+
+    check = Mock()
+    remember = Mock()
+    monkeypatch.setattr("yt_dlp.YoutubeDL", lambda _options: nullcontext(SimpleNamespace(urlopen=Mock())))
+    monkeypatch.setattr(youtube_proxy, "check_cooldown", check)
+    monkeypatch.setattr(youtube_proxy, "remember_sign_in", remember)
+    budget = ByteBudget(1000, respect_rate_limits=True)
+    options = download_options("task", VIDEO_ID, budget, direct=True)
+
+    with pytest.raises(youtube_rate_limit.YouTubeSignInRequired):
+        with youtube_proxy._proxy_client(options):
+            raise DownloadError("Sign in to confirm you’re not a bot")
+
+    check.assert_called_once_with(VIDEO_ID)
+    remember.assert_called_once_with(VIDEO_ID)
 
 
 def _config(tmp_path: Path) -> Config:

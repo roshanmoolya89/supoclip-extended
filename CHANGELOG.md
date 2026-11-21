@@ -6,6 +6,12 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-21
 
+- **Fixed:** Long YouTube highlight batches wait and retry when YouTube rate limits downloads. They reuse saved highlights and explain when YouTube requires sign-in. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** An empty part of a split recording now links back to the batch so you can see the results for the rest of the recording. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** AI tools now reject replies the model marks as incomplete, and Gemini Batch retries keep valid windows when other results are invalid or ambiguous. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Gemini Batch checks the selected model's output limit before submission and requests fewer clip candidates per window when the model has a smaller budget. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Gemini Batch requests for long YouTube highlights now constrain and cap their output, and retry messages show how many windows were saved. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Long YouTube highlights can wait for Gemini Batch to analyze the remaining transcript windows and resume automatically. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Full YouTube highlights batches can reuse one transcript and preserve complete moments across adjacent source parts. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** YouTube highlights can analyze audio first for a selected section or a split recording, then download video for the chosen moments. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Fixed:** Long YouTube videos can be processed in sections on servers that can download them directly, even without a YouTube proxy or shared media storage. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))

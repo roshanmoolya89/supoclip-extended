@@ -72,6 +72,8 @@
   "backHome": "Kembali ke beranda",
   "noClipsTitle": "Tidak ada clip yang dihasilkan",
   "noClipsBody": "Generasi selesai, tapi tidak ada clip yang dihasilkan. Videonya mungkin tidak punya konten yang cocok untuk di-clip.",
+  "noClipsInPartTitle": "Tidak ada clip di bagian ini",
+  "noClipsInPartBody": "Buka batch untuk melihat hasil dari seluruh rekaman.",
   "tryAnother": "Coba video lain",
   "sortLabel": "Urutkan clip",
   "sort": {

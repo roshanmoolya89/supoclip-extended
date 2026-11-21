@@ -1,5 +1,6 @@
 {
   "sourceParts": {
+    "waitingForGemini": "Menunggu analisis Gemini…",
     "planningHighlights": "Mencari momen terbaik di seluruh rekaman…",
     "checkingDuration": "Memeriksa durasi video…",
     "verifiedDuration": "Durasi video {duration}",

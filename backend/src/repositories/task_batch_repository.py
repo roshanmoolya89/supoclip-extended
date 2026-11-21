@@ -11,7 +11,9 @@ from sqlalchemy import text
 from arq.constants import in_progress_key_prefix, job_key_prefix
 
 from ..clip_cleanup import new_task_cleanup_settings
+from ..gemini_batch import WAITING_MESSAGE
 from ..source_parts import SourcePart, plan_source_parts
+from ..youtube_rate_limit import WAITING_MESSAGE as YOUTUBE_WAITING_MESSAGE
 from ..workers.job_queue import DuplicateJobError, JobQueue
 from .minute_usage_repository import refund_failed_minute_usage
 from .edit_transaction import TaskCancelled
@@ -112,6 +114,32 @@ async def save_batch_highlights(db, batch_id: str, patch: dict):
     await db.commit()
 
 
+async def defer_gemini_analysis(db, batch_id: str, task_id: str) -> bool:
+    """Release the current job and let the existing outbox dispatch the next poll."""
+    waiting = await db.execute(text("""
+        UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object(
+            'gemini_batch_poll_at', now() + interval '60 seconds')
+        WHERE id = :batch AND cancelled_at IS NULL AND highlight_plan->>'gemini_batch' IS NOT NULL
+        RETURNING id
+    """), {"batch": batch_id})
+    if waiting.scalar_one_or_none() is None:
+        await db.rollback()
+        return False
+    result = await db.execute(text("""
+        UPDATE tasks SET status = 'queued', progress = 50, progress_message = :message,
+            part_dispatched_at = NULL, updated_at = now(),
+            source_metadata = source_metadata || jsonb_build_object('processing_job_id', CAST(:job AS TEXT))
+        WHERE id = :task AND batch_id = :batch AND status = 'processing'
+        RETURNING id
+    """), {"task": task_id, "batch": batch_id,
+            "message": WAITING_MESSAGE, "job": f"{task_id}:{secrets.token_hex(16)}"})
+    if result.scalar_one_or_none() is None:
+        await db.rollback()
+        return False
+    await db.commit()
+    return True
+
+
 @asynccontextmanager
 async def batch_mutation_guard(db, batch_id: str | None):
     if not batch_id:
@@ -128,11 +156,32 @@ async def queue_part_retry(db, task_id: str) -> str:
     await db.execute(text("""
         UPDATE tasks SET status = 'queued', progress = 0, progress_message = 'Re-queued by user',
             part_dispatched_at = NULL, updated_at = now(),
-            source_metadata = source_metadata || jsonb_build_object('processing_job_id', CAST(:job AS TEXT))
+            source_metadata = (source_metadata - 'youtube_retry_at' - 'youtube_retry_attempts')
+                || jsonb_build_object('processing_job_id', CAST(:job AS TEXT))
         WHERE id = :task
     """), {"job": job_id, "task": task_id})
     await db.commit()
     return job_id
+
+
+async def defer_youtube_part(db, batch_id: str, task_id: str, *, seconds: int, attempts: int) -> int | None:
+    result = await db.execute(text("""
+        UPDATE tasks t SET status = 'queued', progress_message = :message,
+            part_dispatched_at = NULL, updated_at = now(),
+            source_metadata = t.source_metadata || jsonb_build_object(
+                'processing_job_id', CAST(:job AS TEXT),
+                'youtube_retry_at', now() + make_interval(secs => :seconds),
+                'youtube_retry_attempts', CAST(:attempts AS integer)
+            )
+        FROM task_batches b
+        WHERE b.id = :batch AND b.cancelled_at IS NULL AND t.batch_id = b.id
+            AND t.id = :task AND t.status = 'processing'
+        RETURNING t.progress
+    """), {"task": task_id, "batch": batch_id, "message": YOUTUBE_WAITING_MESSAGE,
+           "job": f"{task_id}:{secrets.token_hex(16)}", "seconds": seconds, "attempts": attempts})
+    progress = result.scalar_one_or_none()
+    await db.commit()
+    return progress
 
 
 async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
@@ -140,8 +189,10 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
         SELECT b.id, b.mode, b.source_title, b.source_duration_seconds, b.selection,
                b.total_parts, b.cancelled_at, b.created_at,
                (b.highlight_plan IS NOT NULL AND NOT (b.highlight_plan ? 'segments')) AS is_planning,
+               (b.highlight_plan->>'gemini_batch' IS NOT NULL) AS waiting_for_gemini,
                t.id AS task_id, t.part_index, t.part_start_seconds, t.part_end_seconds,
-               t.status, t.progress, t.progress_message
+               t.status, t.progress, t.progress_message,
+               CASE WHEN t.part_dispatched_at IS NULL THEN t.source_metadata->>'youtube_retry_at' END AS youtube_retry_at
         FROM task_batches b LEFT JOIN tasks t ON t.batch_id = b.id
         WHERE b.user_id = :user AND b.id = :batch ORDER BY t.part_index
     """), {"user": user_id, "batch": batch_id})
@@ -163,6 +214,7 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
             "task_id": row.get("task_id"), "part_index": index,
             "start_seconds": part.start, "end_seconds": part.end, "status": status,
             "progress": progress, "progress_message": row.get("progress_message"),
+            "youtube_retry_at": row.get("youtube_retry_at") if status == "queued" else None,
         })
     statuses = {part["status"] for part in parts}
     if header["cancelled_at"]:
@@ -179,6 +231,7 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
         **{key: header[key] for key in ("mode", "source_title", "source_duration_seconds", "total_parts", "created_at")},
         "batch_id": batch_id, "task_id": next((p["task_id"] for p in parts if p["task_id"]), None),
         "parts": parts, "status": status, "is_planning": bool(header["is_planning"]) and status in {"queued", "processing"},
+        "waiting_for_gemini": bool(header["waiting_for_gemini"]) and status in {"queued", "processing"},
         "progress": weighted_progress // sum(part.duration for part in planned),
     }
 
@@ -214,6 +267,9 @@ async def dispatch_batch_parts(db, queue=JobQueue, *, batch_id=None, limit=40) -
                    t.processing_mode, t.source_metadata, s.url, s.type
             FROM tasks t JOIN task_batches b ON b.id = t.batch_id JOIN sources s ON s.id = t.source_id
             WHERE t.status = 'queued' AND t.part_dispatched_at IS NULL AND b.cancelled_at IS NULL
+              AND COALESCE(CAST(t.source_metadata->>'youtube_retry_at' AS timestamptz), now()) <= now()
+              AND (b.highlight_plan->>'gemini_batch' IS NULL OR
+                   COALESCE(CAST(b.highlight_plan->>'gemini_batch_poll_at' AS timestamptz), now()) <= now())
               AND (b.highlight_plan IS NULL OR b.highlight_plan ? 'segments' OR t.part_index = (
                   SELECT min(sibling.part_index) FROM tasks sibling WHERE sibling.batch_id = b.id
               ))

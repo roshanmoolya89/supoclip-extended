@@ -72,6 +72,8 @@
   "backHome": "Volver al inicio",
   "noClipsTitle": "No se generaron clips",
   "noClipsBody": "La generación terminó, pero no se crearon clips. Es posible que el video no tuviera contenido adecuado para recortar.",
+  "noClipsInPartTitle": "No hay clips en esta parte",
+  "noClipsInPartBody": "Abre el lote para ver los resultados de toda la grabación.",
   "tryAnother": "Probar otro video",
   "sortLabel": "Ordenar clips",
   "sort": {

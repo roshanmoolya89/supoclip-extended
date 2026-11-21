@@ -1,5 +1,6 @@
 {
   "sourceParts": {
+    "waitingForGemini": "正在等待 Gemini 分析…",
     "planningHighlights": "正在查找整段录制中的精彩片段…",
     "checkingDuration": "正在检查视频时长…",
     "verifiedDuration": "视频时长 {duration}",

@@ -19,6 +19,7 @@ type BatchPart = {
   status: string;
   progress: number;
   progress_message?: string | null;
+  youtube_retry_at?: string | null;
 };
 
 type Batch = {
@@ -27,6 +28,7 @@ type Batch = {
   progress: number;
   status: string;
   is_planning?: boolean;
+  waiting_for_gemini?: boolean;
   parts: BatchPart[];
 };
 
@@ -95,7 +97,7 @@ export default function SourceBatchPage() {
               {workPending && <Button variant="outline" disabled={Boolean(action)} onClick={() => void mutate("cancel")}>{t("cancelBatch")}</Button>}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-              {batch.is_planning ? <span role="status">{t("planningHighlights")}</span> : batch.status === "partially_failed"
+              {batch.is_planning ? <span role="status">{t(batch.waiting_for_gemini ? "waitingForGemini" : "planningHighlights")}</span> : batch.status === "partially_failed"
                 ? <span className="font-medium text-destructive">{t("partialFailure")}</span>
                 : <StatusBadge status={batch.status === "failed" ? "error" : batch.status} />}
               <span>{t("partCount", { count: batch.parts.length })}</span>
@@ -114,6 +116,9 @@ export default function SourceBatchPage() {
                   </div>
                   <p className="text-sm tabular-nums text-muted-foreground">{sourceClock(part.start_seconds)} – {sourceClock(part.end_seconds)}</p>
                   {part.status === "processing" && <p className="text-xs tabular-nums text-muted-foreground">{part.progress}%</p>}
+                  {part.status === "queued" && part.youtube_retry_at && part.progress_message && (
+                    <p className="text-sm text-muted-foreground">{part.progress_message}</p>
+                  )}
                   {part.status === "error" && part.progress_message && <p className="text-sm text-destructive">{part.progress_message}</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from sqlalchemy import text
 
-from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION
+from ..ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, _split_llm_name
 from ..media.timeline import parse_transcript_lines, seconds_to_mmss
 from ..media.transcription import format_timed_words, load_cached_transcript_data, transcribe_with_youtube_captions
 from ..repositories.edit_transaction import TaskCancelled
@@ -21,7 +21,9 @@ from ..repositories.task_batch_repository import (
 from ..source_parts import SourcePart
 from ..utils.async_helpers import run_in_thread
 from ..youtube_proxy import ByteBudget, DownloadBudgetExceeded
+from ..youtube_rate_limit import YouTubeRateLimited, YouTubeSignInRequired
 from ..youtube_source import TimeMap, TimeSpan, load_time_map, parse_clock, shift_transcript
+from .gemini_highlight_batch import advance_gemini_highlights
 from .source_part_media import materialize_shared_youtube_highlights, materialize_source_part, materialize_youtube_part_audio
 
 WINDOW_SECONDS = 30 * 60
@@ -110,6 +112,26 @@ async def prepare_shared_highlights(
         if "segments" in plan:
             return plan
 
+        window_key = f"{TRANSCRIPT_ANALYSIS_CACHE_VERSION}:{input_key}:{config.llm}:{config.rerank_llm}"
+        saved_windows = dict(plan.get("analysis_windows", {})) if plan.get("window_key") == window_key else {}
+        provider, model = _split_llm_name(config.llm)
+        use_gemini_batch = bool(plan.get("gemini_batch") or (
+            config.youtube_gemini_batch_analysis and provider in {"google", "google-gla"} and model
+        ))
+
+        async def persist_batch(patch):
+            await save_batch_highlights(db, batch_id, patch)
+            plan.update(patch)
+
+        async def run_batch(prompts=None):
+            await advance_gemini_highlights(
+                plan, api_key=config.google_api_key, model=model, batch_id=batch_id, window_key=window_key,
+                clip_length=spec.clip_length, saved_windows=saved_windows, persist=persist_batch, prompts=prompts,
+            )
+
+        if plan.get("gemini_batch"):
+            await run_batch()
+
         windows = await read_transcript_windows(db, batch_id, start=0, end=duration)
         if config.transcription_provider == "youtube_captions":
             saved = windows.get(0)
@@ -130,10 +152,10 @@ async def prepare_shared_highlights(
                 await progress(5 + int(35 * start / duration), "Transcribing the recording...")
                 with TemporaryDirectory(dir=workspace) as directory:
                     scratch = Path(directory)
-                    budget = ByteBudget(config.youtube_download_max_bytes)
+                    budget = ByteBudget(config.youtube_download_max_bytes, respect_rate_limits=True)
                     try:
                         media = await materialize_youtube_part_audio(url, window, task_id, scratch, budget, should_cancel)
-                    except DownloadBudgetExceeded:
+                    except (DownloadBudgetExceeded, YouTubeRateLimited, YouTubeSignInRequired):
                         raise
                     except Exception:
                         await check_active()
@@ -159,8 +181,6 @@ async def prepare_shared_highlights(
         async def save_analysis(patch):
             await save_batch_highlights(db, batch_id, {**patch, "input_key": input_key})
 
-        window_key = f"{TRANSCRIPT_ANALYSIS_CACHE_VERSION}:{input_key}:{config.llm}:{config.rerank_llm}"
-        saved_windows = dict(plan.get("analysis_windows", {})) if plan.get("window_key") == window_key else {}
         write_lock = asyncio.Lock()
 
         async def save_window(key, value):
@@ -179,6 +199,7 @@ async def prepare_shared_highlights(
                 checkpoint=plan if plan.get("input_key") == input_key else {}, save_checkpoint=save_analysis,
                 instructions=spec.options.instructions, max_clips=spec.setting("max_clips"),
                 saved_windows=saved_windows, save_window=save_window,
+                **({"batch_windows": run_batch} if use_gemini_batch else {}),
             )
         except Exception:
             await check_active()

@@ -5,9 +5,13 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from pydantic_ai import Agent, NativeOutput
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
+from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.models.function import FunctionModel
 
 from src import ai
+from src.ai_output import ModelOutputError, OutputFailure
 
 
 @pytest.fixture
@@ -93,6 +97,41 @@ async def test_wrapped_transport_failure_recovers(retry_sleep):
     agent = SimpleNamespace(run=AsyncMock(side_effect=[wrapped, "result"]))
     assert await ai._run_transcript_analysis(agent, "prompt") == "result"
     assert agent.run.await_count == 2
+
+
+@pytest.mark.parametrize(("finish_reason", "failure"), [
+    ("length", OutputFailure.OUTPUT_LIMIT),
+    ("content_filter", OutputFailure.REFUSAL),
+    ("error", OutputFailure.UNFINISHED),
+])
+async def test_completion_failure_is_rejected_before_using_an_agent_output(finish_reason, failure, retry_sleep):
+    agent = SimpleNamespace(run=AsyncMock(return_value=SimpleNamespace(
+        output="earlier valid-looking text",
+        response=ModelResponse(parts=[], finish_reason=finish_reason),
+    )))
+
+    with pytest.raises(ModelOutputError) as caught:
+        await ai._run_transcript_analysis(agent, "prompt")
+
+    assert caught.value.failure == failure
+    agent.run.assert_awaited_once_with("prompt")
+    retry_sleep.assert_not_awaited()
+
+
+async def test_truncated_structured_reply_reports_the_output_limit_when_parsing_fails():
+    def truncated(_messages, _info):
+        return ModelResponse(
+            parts=[TextPart('{"summary": "private transcript')],
+            finish_reason="length",
+        )
+
+    agent = Agent(FunctionModel(truncated), output_type=NativeOutput(ai.TranscriptAnalysis), retries=0)
+
+    with pytest.raises(ModelOutputError) as caught:
+        await ai._run_transcript_analysis(agent, "prompt")
+
+    assert caught.value.failure == OutputFailure.OUTPUT_LIMIT
+    assert "private transcript" not in "".join(traceback.format_exception(caught.value))
 
 
 async def test_cancellation_during_request_passes_through(retry_sleep):

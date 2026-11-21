@@ -72,6 +72,8 @@
   "backHome": "Back to Home",
   "noClipsTitle": "No Clips Generated",
   "noClipsBody": "The generation completed but no clips were generated. The video may not have had suitable content for clipping.",
+  "noClipsInPartTitle": "No clips in this part",
+  "noClipsInPartBody": "Open the source batch to see the results for the full recording.",
   "tryAnother": "Try Another Video",
   "sortLabel": "Sort clips",
   "sort": {

@@ -72,6 +72,8 @@
   "backHome": "返回首页",
   "noClipsTitle": "没有生成片段",
   "noClipsBody": "生成已完成，但没有产出片段。这段视频可能没有适合剪辑的内容。",
+  "noClipsInPartTitle": "此部分没有片段",
+  "noClipsInPartBody": "打开批次以查看整段录制的结果。",
   "tryAnother": "换一个视频",
   "sortLabel": "片段排序",
   "sort": {

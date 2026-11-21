@@ -26,6 +26,9 @@ from urllib.parse import urljoin, urlsplit
 from .config import get_config
 from .download_progress import DownloadRecovery, report_download_recovery
 from .media.source_limits import contain_raw_aac
+from .youtube_rate_limit import (
+    YouTubeRateLimited, YouTubeSignInRequired, check_cooldown, extend_cooldown, remember_sign_in, retry_seconds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -158,8 +161,12 @@ def _check_deadline(options: dict) -> float:
 def _proxy_client(options: dict):
     import yt_dlp
     from yt_dlp.networking import Request
+    from yt_dlp.networking.exceptions import HTTPError
 
     _check_deadline(options)
+    cooldown_video = options.get("_youtube_cooldown_video")
+    if cooldown_video:
+        check_cooldown(cooldown_video)
     with yt_dlp.YoutubeDL(options) as client:
         if "_youtube_deadline" in options:
             original_open = client.urlopen
@@ -170,19 +177,38 @@ def _proxy_client(options: dict):
                     request = Request(request)
                 # Bound each socket operation by the remaining attempt time.
                 request.extensions["timeout"] = min(20.0, remaining)
-                return original_open(request)
+                try:
+                    return original_open(request)
+                except HTTPError as exc:
+                    if not cooldown_video or exc.status != 429:
+                        raise
+                    seconds = retry_seconds(exc.response.headers.get("Retry-After"))
+                    exc.response.close()
+                    delay = extend_cooldown(seconds)
+                    logger.info("YouTube returned HTTP 429; direct downloads paused for %d seconds", delay)
+                    raise YouTubeRateLimited(delay, upstream=True) from exc
 
             client.urlopen = bounded_open
-        yield client
+        try:
+            yield client
+        except Exception as exc:
+            if cooldown_video and any(
+                "sign in to confirm" in str(error).lower() and "not a bot" in str(error).lower()
+                for error in _exception_chain(exc)
+            ):
+                remember_sign_in(cooldown_video)
+                raise YouTubeSignInRequired() from exc
+            raise
         _check_deadline(options)
 
 
 class ByteBudget:
     """Shared byte counter for one job (audio, sections, and fallbacks)."""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, *, respect_rate_limits: bool = False):
         self.limit = max(0, int(limit))
         self.total = 0
+        self.respect_rate_limits = respect_rate_limits
         self._lock = threading.Lock()
         # Recovery belongs to this job, never to the process-wide configuration.
         self._proxy_routes: dict[tuple[Optional[str], str], tuple[str, str]] = {}
@@ -436,6 +462,8 @@ def download_options(
     """Options for a native yt-dlp download. Never sets ``download_ranges``."""
     if direct:
         options = {**_native_download_params(get_config()), "noprogress": True}
+        if budget.respect_rate_limits:
+            options["_youtube_cooldown_video"] = video_id
     else:
         options = base_proxy_params(task_id, video_id, session_id=session_id, country=country)
     options["_youtube_deadline"] = time.monotonic() + max(
@@ -1030,7 +1058,7 @@ def expand_hls_format(fmt: dict, options: dict, budget: ByteBudget, duration: fl
         if len(payload) > _MAX_HLS_PLAYLIST_BYTES:
             raise PartialDownloadUnavailable("HLS playlist exceeds its size limit")
         fragments = parse_hls_fragments(payload.decode("utf-8"), base_url, duration)
-    except (DownloadBudgetExceeded, DownloadDeadlineExceeded, PartialDownloadUnavailable):
+    except (DownloadBudgetExceeded, DownloadDeadlineExceeded, PartialDownloadUnavailable, YouTubeRateLimited, YouTubeSignInRequired):
         raise
     except Exception:
         raise YouTubeDownloadError("Could not fetch the YouTube HLS media playlist") from None

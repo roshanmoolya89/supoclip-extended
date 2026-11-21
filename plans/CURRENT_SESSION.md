@@ -1,5 +1,40 @@
 # Current Session State & Handoff Index
 
+## Completed — Source batch empty part (2026-11-21)
+
+- **Work Completed**: Verified that the reported task had no assigned highlights and the batch had ten saved highlights across five other parts. The empty part now links to the full batch. Two focused Playwright tests, four changelog tests, and `make check` passed. The local changelog renders the entry. [Archived plan](archive/source-batch-empty-part.md)
+- **Priority Note**: YouTube returned HTTP 429 and a sign-in challenge on a fresh download check. The local stack has neither an alternate downloader nor shared object storage configured. The five failed parts can reuse the saved transcript and highlights when video access is available.
+- **Next Task to Handle**: Provider-aware AI validation and batching. Continue the current phase from its [active plan](active/provider-aware-ai-batches.md). The next queued task is [long-recording verification](active/long-video-range-and-splitting.md).
+- **Handoff Checklist**: Local containers are healthy. The UI and plan changes remain uncommitted. The demo screenshot is in `frontend/test-results/source-batch-empty-part.png`. The wider Polish browser file passed 20 of 24 checks, with failures in the task font menu, API key verification, and clip-length submission.
+
+## In progress — Provider-aware AI validation and batching (2026-11-21)
+
+- **Work Completed**: Added shared completion and schema checks for interactive language-model output and individual batch replies. Connected the common agent runner, social captions, AI editor, cancellation reviews, and Gemini Batch. Gemini retries reuse saved windows and reject duplicate or ambiguously keyed results. Passed 174 focused unit tests, 13 PostgreSQL integration tests, and four changelog tests. [Active plan](active/provider-aware-ai-batches.md)
+- **Priority Note**: Gemini remains the native Batch transport in the current code. OpenAI, Anthropic, and OpenRouter have distinct native APIs to integrate. Ollama uses individually queued inference calls.
+- **Next Task to Handle**: Phase 2 of the provider-aware plan. Add a model-capability lookup per provider and generalize durable submit, poll, and cancel state while testing compatibility with existing Gemini jobs. Then integrate OpenAI as the first additional adapter.
+- **Handoff Checklist**: Phase 1 changes are uncommitted. The local changelog renders the update. Verification used test clients and a dedicated PostgreSQL database.
+
+## Completed — Model-specific Gemini Batch output limits (2026-11-21)
+
+- **Work Completed**: Added one model metadata lookup per new Batch submission. The per-window output budget uses the smaller of the model limit and 8,192 tokens. Lower limits reduce the number of requested clips. The submitted budget is recorded with the job. Passed 31 focused backend tests and four changelog tests. The local changelog renders the update. [Archived plan](archive/gemini-batch-model-output-limits.md)
+- **Priority Note**: The configured Gemini 3 Flash Preview advertised a 65,536-token model limit, so the local workflow uses 8,192 per window. The retry still has 27 of 46 analyzed windows saved. A paid batch with this guard is pending the user's retry.
+- **Next Task to Handle**: Long-recording verification. Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration. [Long video plan](active/long-video-range-and-splitting.md)
+- **Handoff Checklist**: Restarted the local worker after confirming no dispatched or active video jobs. The working-tree changes remain uncommitted.
+
+## Completed — Gemini Batch output recovery (2026-11-21)
+
+- **Work Completed**: Updated structured Gemini Batch requests with an explicit schema, five clips per window, and an 8,192-token output cap. Recovered six windows from the completed paid job using the saved transcript. Passed 43 focused backend tests and four changelog tests. The local changelog renders the fix. [Archived plan](archive/gemini-batch-output-recovery.md)
+- **Priority Note**: The local task has all 16 transcript shards and 27 of 46 analysis windows saved. The user can retry the 19 missing windows from the task page. This will be the first live submission using the updated request.
+- **Next Task to Handle**: Long-recording verification. Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration. [Long video plan](active/long-video-range-and-splitting.md)
+- **Handoff Checklist**: The local API, worker, and frontend are healthy. The worker restarted with an empty video queue, and Gemini Batch is enabled. Sibling parts still await the shared analysis. Source changes are uncommitted.
+
+## Completed — Gemini Batch for long YouTube highlights (2026-11-21)
+
+- **Work Completed**: Added Gemini Batch analysis to the existing Retry Generation and batch dispatch path. Provider jobs survive a worker restart, and partial output is checkpointed. Passed 117 focused unit tests, 19 PostgreSQL integration tests, five frontend tests, the mobile waiting-state smoke, and `make check`. The updated changelog renders locally. [Archived phases](archive/gemini-batch-highlights.md)
+- **Priority Note**: Gemini 3 Flash Preview Batch requires a billing-enabled Google project. One read-only check confirmed that the failed local recording retains 16 transcript shards and 21 completed analysis windows and that all 25 remaining requests fit in one batch.
+- **Next Task to Handle**: Verify a full-length render and the shared-storage fallback using a suitable test source and storage configuration. The failed local YouTube job is available for the user's normal retry, which will start its first paid Batch submission if the Google project allows it. [Long video plan](active/long-video-range-and-splitting.md)
+- **Handoff Checklist**: The local API, worker, and frontend are healthy. Gemini Batch is enabled in the local Compose environment. The video queue is empty, and sibling parts await the saved analysis. Source changes are uncommitted. The demo screenshot is in `frontend/test-results/gemini-batch-wait.png`.
+
 ## Completed — Shared transcript for long YouTube highlights (2026-11-21)
 
 - **Work Completed**: Finished the four implementation phases. Full YouTube highlights batches reuse one source timeline, checkpoint transcription and LLM windows, and render each selected moment once at its original timestamps. A live 20-second section across the four-hour mark, 167 backend unit tests, 18 PostgreSQL integration tests, five frontend tests, the mobile planning-status Playwright smoke, and `make check` passed. The local changelog includes the entry. [Archived phases](archive/shared-youtube-transcript.md)

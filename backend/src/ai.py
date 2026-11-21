@@ -24,7 +24,9 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from .ai_output import ModelOutputError, run_validated_agent
 from .config import Config, get_config
+from .gemini_batch import GeminiBatchError, GeminiBatchPending
 from .clip_duration import clip_duration
 from .runtime_settings import apply_settings_to_process_env
 from .workflows.prompts import instructions_block
@@ -1227,7 +1229,7 @@ async def _run_transcript_analysis(
         async with asyncio.timeout(timeout_seconds):
             for attempt in range(1, TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS + 1):
                 try:
-                    result = await agent.run(prompt)
+                    result = await run_validated_agent(agent, prompt)
                     if hasattr(result, "response"):
                         logger.info("AI analysis completed using model %s", result.response.model_name)
                     return result
@@ -1522,26 +1524,34 @@ async def _analyze_transcript_windows(
     instructions: Optional[str] = None,
     saved_windows: dict[str, dict] | None = None,
     save_window: Callable[[str, dict], Awaitable[None]] | None = None,
+    batch_windows: Callable[[dict[str, str]], Awaitable[None]] | None = None,
 ) -> List[TranscriptAnalysis]:
     """Analyze windows concurrently. Checkpointed callers require full coverage."""
     semaphore = asyncio.Semaphore(ANALYSIS_WINDOW_CONCURRENCY)
+
+    def window_prompt(window: dict) -> str:
+        return build_transcript_analysis_prompt(
+            transcript=window["transcript"],
+            clip_signals=_filter_clip_signals_for_window(clip_signals, window["start"], window["end"]),
+            window=(window["start"], window["end"]),
+            performance_context=performance_context,
+            clip_length=clip_length,
+            **({"instructions": instructions} if instructions else {}),
+        )
+
+    if batch_windows:
+        saved = saved_windows if saved_windows is not None else {}
+        missing = {str(index): window_prompt(window) for index, window in enumerate(windows) if str(index) not in saved}
+        if missing:
+            await batch_windows(missing)
+        return [TranscriptAnalysis.model_validate(saved[str(index)]) for index in range(len(windows))]
 
     async def run_window(index: int, window: Dict[str, Any]) -> TranscriptAnalysis:
         key = str(index)
         if saved_windows and key in saved_windows:
             return TranscriptAnalysis.model_validate(saved_windows[key])
         async with semaphore:
-            prompt = build_transcript_analysis_prompt(
-                transcript=window["transcript"],
-                clip_signals=_filter_clip_signals_for_window(
-                    clip_signals, window["start"], window["end"]
-                ),
-                window=(window["start"], window["end"]),
-                performance_context=performance_context,
-                clip_length=clip_length,
-                **({"instructions": instructions} if instructions else {}),
-            )
-            result = await _run_transcript_analysis(agent, prompt)
+            result = await _run_transcript_analysis(agent, window_prompt(window))
             if save_window is not None:
                 await save_window(key, result.output.model_dump())
             return result.output
@@ -1763,6 +1773,7 @@ async def get_most_relevant_parts_by_transcript(
     instructions: str | None = None,
     saved_windows: dict[str, dict] | None = None,
     save_window: Callable[[str, dict], Awaitable[None]] | None = None,
+    batch_windows: Callable[[dict[str, str]], Awaitable[None]] | None = None,
 ) -> TranscriptAnalysis:
     """Get the most relevant parts of a transcript with virality scoring.
 
@@ -1778,10 +1789,10 @@ async def get_most_relevant_parts_by_transcript(
     )
 
     try:
-        agent = get_transcript_agent(clip_length)
         transcript_lines = _parse_transcript_lines(transcript)
         transcript_spans = _parse_transcript_spans(transcript)
         windows = split_transcript_into_windows(transcript)
+        agent = None if batch_windows and len(windows) > 1 else get_transcript_agent(clip_length)
 
         if len(windows) == 1:
             result = await _run_transcript_analysis(
@@ -1800,6 +1811,7 @@ async def get_most_relevant_parts_by_transcript(
             analyses = await _analyze_transcript_windows(
                 agent, windows, clip_signals, performance_context, clip_length, **steering,
                 **({"saved_windows": saved_windows, "save_window": save_window} if save_window else {}),
+                **({"batch_windows": batch_windows} if batch_windows else {}),
             )
 
         candidates: List[TranscriptSegment] = []
@@ -1844,6 +1856,8 @@ async def get_most_relevant_parts_by_transcript(
 
         return final_analysis
 
+    except (GeminiBatchError, GeminiBatchPending, ModelOutputError):
+        raise
     except Exception as e:
         logger.error(f"Error in transcript analysis: {e}")
         raise RuntimeError(f"Transcript analysis failed: {str(e)}") from e

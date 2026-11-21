@@ -5,17 +5,24 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import httpx
+from sqlalchemy import text
 
 from src.api.routes import tasks
+from src.ai import TRANSCRIPT_ANALYSIS_CACHE_VERSION, split_transcript_into_windows
 from src.clip_source_map import load_clip_source_ranges, save_clip_source_ranges
 from src.repositories.clip_repository import ClipRepository
 from src.repositories.edit_transaction import TaskCancelled
-from src.repositories.task_batch_repository import dispatch_batch_parts, get_batch_source, read_transcript_windows
+from src.repositories.task_batch_repository import dispatch_batch_parts, get_batch_source, read_transcript_windows, save_batch_highlights
+from src.repositories.task_checkpoint_repository import checkpoint_input_key
+from src.repositories.task_repository import TaskRepository
+from src.services import gemini_highlight_batch
 from src.services import shared_youtube_transcript as shared
 from src.services.task_service import TaskService
 from src.services.video_service import VideoService
 from src.source_parts import SourcePart
 from src.workflows.contracts import highlights_spec
+from src.youtube_rate_limit import WAITING_MESSAGE, YouTubeRateLimited
 from src.youtube_source import build_time_map, save_time_map
 from tests.fixtures.factories import create_user
 from tests.integration.test_upload_idempotency import _headers_for
@@ -45,6 +52,59 @@ async def recording(client, app, db_session, monkeypatch, tmp_path):
     assert [job["args"][0] for job in queue.enqueued_jobs[before:]] == [batch["parts"][0]["task_id"]]
     assert (await client.post("/tasks/", json=body, headers=headers)).json()["batch_id"] == batch["batch_id"]
     return batch, queue, user_id, headers
+
+
+async def test_saved_highlights_wait_for_youtube_then_resume(client, recording, db_session, monkeypatch):
+    batch, queue, user_id, headers = recording
+    batch_id = batch["batch_id"]
+    first, second = [part["task_id"] for part in batch["parts"]]
+    segments = [{"start_time": "01:00", "end_time": "01:20"}]
+    await save_batch_highlights(db_session, batch_id, {
+        "segments": segments, "input_key": "saved-transcript", "summary": "", "key_topics": [],
+    })
+    await TaskRepository.update_task_status(db_session, second, "completed")
+    delays = [
+        YouTubeRateLimited(90, upstream=True),
+        YouTubeRateLimited(30, upstream=False),
+        YouTubeRateLimited(60, upstream=True),
+    ]
+
+    async def render(_db, _service, _batch, plan, _part, *, progress, **_kwargs):
+        assert plan["segments"] == segments
+        await progress(65, "Downloading selected segments...")
+        if delays:
+            raise delays.pop(0)
+        return {"segments_to_render": []}
+
+    monkeypatch.setattr("src.services.task_service.render_shared_part", render)
+    service = TaskService(db_session)
+    for attempts, minimum_delay in [(1, 90), (1, 30), (2, 120)]:
+        result = await service.process_task(first, URL, "youtube", user_id=user_id)
+        assert result["download_pending"] is True
+        part = (await client.get(f"/tasks/batches/{batch_id}", headers=headers)).json()["parts"][0]
+        assert (part["status"], part["progress"], part["progress_message"]) == ("queued", 65, WAITING_MESSAGE)
+        assert part["youtube_retry_at"]
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 0
+
+        row = (await db_session.execute(text("""
+            SELECT (source_metadata->>'youtube_retry_attempts')::integer AS attempts,
+                   EXTRACT(EPOCH FROM (source_metadata->>'youtube_retry_at')::timestamptz - now()) AS seconds
+            FROM tasks WHERE id = :id
+        """), {"id": first})).one()
+        assert row.attempts == attempts
+        assert minimum_delay - 5 <= row.seconds <= minimum_delay
+
+        await db_session.execute(text("""
+            UPDATE tasks SET source_metadata = source_metadata || jsonb_build_object('youtube_retry_at', now())
+            WHERE id = :id
+        """), {"id": first})
+        await db_session.commit()
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
+
+    await service.process_task(first, URL, "youtube", user_id=user_id)
+    part = (await client.get(f"/tasks/batches/{batch_id}", headers=headers)).json()["parts"][0]
+    assert part["status"] == "completed"
+    assert part["youtube_retry_at"] is None
 
 
 async def test_batch_resumes_paid_windows_and_renders_cross_boundary_clip_once(
@@ -171,3 +231,105 @@ async def test_configured_youtube_captions_are_reused_without_audio_transcriptio
     assert reads == [(0, 3620)]
     assert service._select_highlight_segments.await_args.kwargs["transcript"] == captions
     service.generate_transcript.assert_not_awaited()
+
+
+async def test_retry_generation_uses_saved_windows_and_schedules_gemini_poll(
+    app, client, recording, db_session, monkeypatch,
+):
+    batch, queue, user_id, headers = recording
+    batch_id = batch["batch_id"]
+    first, second = [part["task_id"] for part in batch["parts"]]
+    config = app.state.config
+    monkeypatch.setattr(config, "youtube_gemini_batch_analysis", True)
+    monkeypatch.setattr(config, "transcription_provider", "youtube_captions")
+    monkeypatch.setattr(config, "llm", "google-gla:gemini-3-flash-preview")
+    monkeypatch.setattr(config, "rerank_llm", config.llm)
+    monkeypatch.setattr(config, "google_api_key", "test-only-key")
+    payoff = ("I saved three thousand dollars by repairing the old machine. The vendor quoted a replacement, "
+              "but we traced the fault to a loose cable and fixed it before the morning shift started.")
+    transcript = f"[00:01 - 00:15] Opening\n[16:00 - 16:20] A mid-video story\n[59:55 - 60:15] {payoff}"
+    window_ids = [str(i) for i, _ in enumerate(split_transcript_into_windows(transcript))]
+    assert len(window_ids) >= 3
+    input_key = checkpoint_input_key(URL, "youtube", "fast", "auto", config)
+    input_key += f":v1:{config.assembly_ai_speech_model}:{config.fast_mode_transcript_model}"
+    window_key = f"{TRANSCRIPT_ANALYSIS_CACHE_VERSION}:{input_key}:{config.llm}:{config.rerank_llm}"
+    empty = {"most_relevant_segments": [], "summary": "Demo", "key_topics": []}
+    await shared.save_transcript_window(db_session, batch_id, SourcePart(0, 3620), input_key, {"text": transcript})
+    await save_batch_highlights(db_session, batch_id, {"analysis_windows": {"0": empty}, "window_key": window_key})
+    await TaskRepository.update_task_status(db_session, first, "error")
+    monkeypatch.setattr(shared, "transcribe_with_youtube_captions", lambda *_args, **_kwargs: pytest.fail("saved transcript should be reused"))
+    monkeypatch.setattr(shared, "materialize_shared_youtube_highlights", AsyncMock(side_effect=AssertionError("only the second part owns the clip")))
+    monkeypatch.setattr("src.ai.get_transcript_agent", lambda *_: pytest.fail("interactive analysis should not run"))
+    monkeypatch.setattr("src.ai.rerank_candidates", AsyncMock(side_effect=lambda segments, *_args, **_kwargs: segments))
+
+    calls = []
+    submitted_keys = []
+    finished = False
+
+    def provider(request):
+        calls.append((request.method, request.url.path))
+        assert request.headers["x-goog-api-key"] == "test-only-key"
+        if request.url.path == "/v1beta/models/gemini-3-flash-preview":
+            return httpx.Response(200, json={"outputTokenLimit": 4096})
+        if request.method == "POST":
+            assert request.url.path == "/v1beta/models/gemini-3-flash-preview:batchGenerateContent"
+            submitted = json.loads(request.content)["batch"]["inputConfig"]["requests"]["requests"]
+            submitted_keys.extend(item["metadata"]["key"] for item in submitted)
+            assert all(item["request"]["generationConfig"]["responseMimeType"] == "application/json" for item in submitted)
+            assert all(item["request"]["generationConfig"]["responseSchema"]["type"] == "OBJECT" for item in submitted)
+            assert all(item["request"]["generationConfig"]["maxOutputTokens"] == 4096 for item in submitted)
+            return httpx.Response(200, json={"name": "batches/resume-demo"})
+        assert request.url.path == "/v1beta/batches/resume-demo"
+        if not finished:
+            return httpx.Response(200, json={"metadata": {"state": "JOB_STATE_RUNNING"}})
+        outputs = []
+        for key in submitted_keys:
+            data = {**empty}
+            if key == submitted_keys[-1]:
+                data["most_relevant_segments"] = [{"start_time": "59:55", "end_time": "60:15", "text": payoff,
+                                                   "relevance_score": 0.9, "reasoning": "Standalone closing moment"}]
+            outputs.append({"metadata": {"key": key}, "response": {"candidates": [{"finishReason": "STOP", "content": {
+                "parts": [{"text": json.dumps(data)}],
+            }}]}})
+        return httpx.Response(200, json={"done": True, "metadata": {"state": "BATCH_STATE_SUCCEEDED"},
+                                         "response": {"inlinedResponses": {"inlinedResponses": outputs}}})
+
+    monkeypatch.setattr(gemini_highlight_batch, "gemini_http_client", lambda *_args, **_kwargs: httpx.AsyncClient(
+        base_url="https://generativelanguage.googleapis.com/v1beta/", headers={"x-goog-api-key": "test-only-key"},
+        transport=httpx.MockTransport(provider),
+    ))
+    retry = await client.post(f"/tasks/batches/{batch_id}/retry", headers=headers, json={"task_id": first})
+    assert retry.status_code == 200, retry.text
+    waiting = await TaskService(db_session).process_task(first, URL, "youtube", user_id=user_id)
+    assert waiting["analysis_pending"] is True
+    assert submitted_keys == window_ids[1:]
+    status = (await client.get(f"/tasks/batches/{batch_id}", headers=headers)).json()
+    assert status["waiting_for_gemini"] is True
+    assert status["parts"][0]["progress"] == 50
+
+    async def dispatch_poll():
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 0
+        await db_session.execute(text("""
+            UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object('gemini_batch_poll_at', now())
+            WHERE id = :id
+        """), {"id": batch_id})
+        await db_session.commit()
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
+        assert queue.enqueued_jobs[-1]["args"][0] == first
+
+    await dispatch_poll()
+    assert (await TaskService(db_session).process_task(first, URL, "youtube", user_id=user_id))["analysis_pending"]
+    finished = True
+    await dispatch_poll()
+    result = await TaskService(db_session).process_task(first, URL, "youtube", user_id=user_id)
+    assert result["clips_count"] == 0
+    plan = (await get_batch_source(db_session, batch_id))["highlight_plan"]
+    assert plan["segments"][0]["end_time"] == "60:15"
+    assert calls == [
+        ("GET", "/v1beta/models/gemini-3-flash-preview"),
+        ("POST", "/v1beta/models/gemini-3-flash-preview:batchGenerateContent"),
+        ("GET", "/v1beta/batches/resume-demo"),
+        ("GET", "/v1beta/batches/resume-demo"),
+    ]
+    assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
+    assert queue.enqueued_jobs[-1]["args"][0] == second

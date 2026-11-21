@@ -6,6 +6,10 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 ## Priority Order
 
+### In Progress
+- **YouTube rate limit recovery** — [active plan](active/youtube-rate-limit-retry.md). Preserve batch highlights and defer direct downloads after YouTube throttles the worker.
+- **Provider-aware AI validation and batching** — [active plan](active/provider-aware-ai-batches.md). Phase 1 response validation is implemented. Next, add model capability checks and the provider-aware batch job lifecycle.
+
 ### Next Up (High Priority)
 - **Long-recording verification** — [long video plan](active/long-video-range-and-splitting.md). Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration.
 
@@ -24,6 +28,10 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
+| 2026-11-21 | Source batch empty part | [Archived plan](archive/source-batch-empty-part.md) | Empty parts link to the full batch. The reported batch has ten saved highlights awaiting YouTube video access. |
+| 2026-11-21 | Model-specific Gemini Batch output limits | [Archived plan](archive/gemini-batch-model-output-limits.md) | Checks the configured model before submission and reduces requested candidates when the output budget is smaller. |
+| 2026-11-21 | Gemini Batch output recovery | [Archived plan](archive/gemini-batch-output-recovery.md) | Updated the request schema and output limits, recovered six windows from the completed job, and verified local retry readiness. |
+| 2026-11-21 | Gemini Batch for long YouTube highlights | [Archived phases](archive/gemini-batch-highlights.md) | Enabled locally. Preserves the existing retry, saves provider jobs while waiting, and resumes rendering automatically. |
 | 2026-11-21 | Shared transcript for long YouTube batches | [Archived phases](archive/shared-youtube-transcript.md) | Enabled locally after verifying durable transcription and analysis, cross-boundary clip ownership, and cancellation. |
 | 2026-11-21 | Audio-first YouTube source parts | [Archived plan](archive/youtube-part-audio-first.md) | Verified audio first and selected video on a real long YouTube source, plus caption timing and reuse on retry. |
 | 2026-11-21 | Direct YouTube source parts | [Archived plan](archive/direct-youtube-source-parts.md) | Local preflight offers range and split choices without a proxy. Verified direct worker downloads at hour four and at the end of a long source. |

@@ -18,6 +18,7 @@ from ..stream_source import StreamSourceError, cleanup_stream_task, download_str
 from ..stream_transfer import run_stream_download
 from ..utils.async_helpers import run_in_thread
 from ..youtube_proxy import ByteBudget, DownloadBudgetExceeded, PartialDownloadUnavailable, download_audio_section
+from ..youtube_rate_limit import YouTubeRateLimited, YouTubeSignInRequired
 from ..youtube_source import (
     CachedPiece, TimeMap, TimeSpan, assemble_timeline, is_youtube_work_path, load_time_map,
     materialize_clip_source, merge_ranges, ranges_from_segments, save_time_map,
@@ -126,10 +127,16 @@ async def materialize_shared_youtube_highlights(
     except DownloadBudgetExceeded:
         raise
     except Exception as exc:
+        download_blocked = isinstance(exc, (YouTubeRateLimited, YouTubeSignInRequired))
         if not MediaStorage().enabled:
+            if download_blocked:
+                raise
             raise ValueError("Could not download the selected YouTube highlights. Try again or upload the video.") from None
         logger.info("Using shared original for selected YouTube highlights (%s)", type(exc).__name__)
-        original = await _shared_original(service, batch, url, "youtube", task_id, quality, should_cancel)
+        original = await _shared_original(
+            service, batch, url, "youtube", task_id, quality, should_cancel,
+            download_error=exc if download_blocked else None,
+        )
         actual = await run_in_thread(ffprobe_duration, original)
         slices = []
         for index, (start, end) in enumerate(ranges):
@@ -154,7 +161,9 @@ async def materialize_shared_youtube_highlights(
     return output
 
 
-async def _shared_original(video_service, batch, url, source_type, task_id, quality, should_cancel) -> str:
+async def _shared_original(
+    video_service, batch, url, source_type, task_id, quality, should_cancel, *, download_error: Exception | None = None,
+) -> str:
     """One whole download per batch, with a recoverable, deterministic object key."""
     storage = MediaStorage()
     if not storage.enabled:
@@ -172,6 +181,8 @@ async def _shared_original(video_service, batch, url, source_type, task_id, qual
         if should_cancel and await should_cancel():
             raise ValueError("Task cancelled")
         if not await run_in_thread(storage.exists, reference):
+            if download_error:
+                raise download_error
             path = None
             try:
                 if source_type in {"twitch", "kick"}:

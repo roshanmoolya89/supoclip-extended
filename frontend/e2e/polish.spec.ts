@@ -71,7 +71,9 @@ test("long source composer opens an ordered batch on mobile", async ({ page }) =
     status: "partially_failed", parts: Array.from({ length: 6 }, (_, part_index) => ({
       task_id: `demo-${part_index}`, part_index, start_seconds: part_index * 5400,
       end_seconds: Math.min((part_index + 1) * 5400, 28800), status: part_index === 0 ? "completed" : part_index === 1 ? "error" : "queued",
-      progress: part_index === 0 ? 100 : 0, progress_message: part_index === 1 ? "Download timed out." : null,
+      progress: part_index === 0 ? 100 : 0,
+      progress_message: part_index === 1 ? "Download timed out." : part_index === 2 ? "YouTube is rate limiting downloads. SupoClip will retry automatically." : null,
+      youtube_retry_at: part_index === 2 ? "2026-11-21T15:30:00Z" : null,
     })),
   };
   let planning = true;
@@ -79,6 +81,7 @@ test("long source composer opens an ordered batch on mobile", async ({ page }) =
     ...batch,
     status: "processing",
     is_planning: true,
+    waiting_for_gemini: true,
     parts: batch.parts.map((part) => ({ ...part, status: "queued", progress: 0 })),
   } : batch }));
   await page.route("**/api/tasks/source-preflight", route => route.fulfill({ json: sourcePreflight(28800) }));
@@ -91,7 +94,7 @@ test("long source composer opens an ordered batch on mobile", async ({ page }) =
     await route.fulfill({ json: batch });
   });
   await page.goto("/");
-  await page.getByPlaceholder(sourceLinkPlaceholder).fill("https://www.twitch.tv/videos/100654321");
+  await page.getByPlaceholder(sourceLinkPlaceholder).fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await expect(page.getByText("Video duration 08:00:00")).toBeVisible();
   await expect(page.getByText("About 8 parts at 60 minutes per part")).toBeVisible();
   await expect(page.getByText("About 6 parts at 90 minutes per part")).toBeVisible();
@@ -105,13 +108,42 @@ test("long source composer opens an ordered batch on mobile", async ({ page }) =
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await dialog.getByRole("button", { name: "Start processing" }).click();
   await expect(page).toHaveURL(/\/tasks\/batches\/test-batch$/);
-  await expect(page.getByRole("status").filter({ hasText: "Finding highlights across the recording" })).toBeVisible();
-  await page.screenshot({ path: "test-results/shared-transcript-planning.png", fullPage: true });
+  await expect(page.getByRole("status").filter({ hasText: "Waiting for Gemini analysis" })).toBeVisible();
+  await page.screenshot({ path: "test-results/gemini-batch-wait.png", fullPage: true });
   planning = false;
   await expect(page.getByRole("heading", { name: batch.source_title })).toBeVisible();
   await expect(page.getByText("07:30:00 – 08:00:00")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry part" })).toBeVisible();
+  await expect(page.getByText("YouTube is rate limiting downloads. SupoClip will retry automatically.")).toBeVisible();
   await page.screenshot({ path: "test-results/long-source-batch.png", fullPage: true });
+});
+
+test("a completed source part with no clips links to the rest of the batch", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
+  await page.route("**/api/tasks/one", route => route.fulfill({
+    json: { ...generation, batch_id: "test-batch", part_index: 1, clips_count: 0 },
+  }));
+  await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips: [] } }));
+  await page.route("**/api/tasks/batches/test-batch", route => route.fulfill({
+    json: {
+      source_title: "Demo recording", source_duration_seconds: 7200, status: "partially_failed", progress: 50,
+      parts: [
+        { task_id: "failed-part", part_index: 0, start_seconds: 0, end_seconds: 3600, status: "error", progress: 0, progress_message: "Could not download the selected highlights." },
+        { task_id: "one", part_index: 1, start_seconds: 3600, end_seconds: 7200, status: "completed", progress: 100 },
+      ],
+    },
+  }));
+
+  await page.goto("/tasks/one");
+  await expect(page.getByRole("heading", { name: "No clips in this part" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No Clips Generated", exact: true })).toHaveCount(0);
+  await page.screenshot({ path: "test-results/source-batch-empty-part.png", fullPage: true });
+  await page.getByRole("link", { name: "Back to source batch" }).last().click();
+
+  await expect(page).toHaveURL(/\/tasks\/batches\/test-batch$/);
+  await expect(page.getByText("Could not download the selected highlights.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry part" })).toBeVisible();
 });
 
 test("paste and blur check the latest link and temporary failures can be retried", async ({ page }) => {

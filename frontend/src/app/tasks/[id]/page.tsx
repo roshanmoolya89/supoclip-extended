@@ -953,10 +953,12 @@ export default function TaskPage() {
     />
   );
 
+  const batchHref = task?.batch_id ? `/tasks/batches/${task.batch_id}` : null;
+
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-8 md:py-8">
-      <Link href={task?.batch_id ? `/tasks/batches/${task.batch_id}` : "/list"} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-3.5" />{task?.batch_id ? tParts("backToBatch") : t("back")}
+      <Link href={batchHref ?? "/list"} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="size-3.5" />{batchHref ? tParts("backToBatch") : t("back")}
       </Link>
 
       {task && (
@@ -1135,6 +1137,10 @@ export default function TaskPage() {
         ) : task.status === "error" && clips.length === 0 ? (
           <EmptyState tone="error" icon={<AlertCircle className="size-7" />} title={t("failedTitle")} body={failedBody}>
             <Button asChild variant="outline"><Link href="/"><ArrowLeft className="size-4" />{t("backHome")}</Link></Button>
+          </EmptyState>
+        ) : clips.length === 0 && task.status === "completed" && batchHref ? (
+          <EmptyState icon={<AlertCircle className="size-7" />} title={t("noClipsInPartTitle")} body={t("noClipsInPartBody")}>
+            <Button asChild><Link href={batchHref}><ArrowLeft className="size-4" />{tParts("backToBatch")}</Link></Button>
           </EmptyState>
         ) : clips.length === 0 ? (
           <EmptyState icon={<AlertCircle className="size-7" />} title={t("noClipsTitle")} body={t("noClipsBody")}>

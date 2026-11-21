@@ -24,7 +24,7 @@ from ..analytics import capture_event, elapsed_seconds, source_kind
 from ..broll import BRollSession
 from ..workers.job_queue import JobQueue
 from ..repositories.task_repository import TaskRepository
-from ..repositories.task_batch_repository import get_batch_source
+from ..repositories.task_batch_repository import defer_gemini_analysis, defer_youtube_part, get_batch_source
 from ..repositories.task_idempotency_repository import TaskIdempotencyReplay
 from ..repositories.minute_usage_repository import charged_duration
 from ..repositories.source_repository import SourceRepository
@@ -51,9 +51,14 @@ from .task_completion_email_service import (
     TaskCompletionEmailService,
     TaskCompletionRecipient,
 )
+from ..ai_output import ModelOutputError
 from ..config import Config, get_config
+from ..gemini_batch import GeminiBatchError, GeminiBatchPending, WAITING_MESSAGE
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
 from ..youtube_proxy import ByteBudget, YouTubeGeoRestrictedError, is_age_restricted_error
+from ..youtube_rate_limit import (
+    DEFAULT_RETRY_SECONDS, WAITING_MESSAGE as YOUTUBE_WAITING_MESSAGE, YouTubeRateLimited, YouTubeSignInRequired,
+)
 from ..youtube_source import TimeMap, TimeSpan, load_time_map, localize_segment, restore_clip_timeline, transcript_source_for
 from ..clip_cleanup import normalize_clip_cleanup_settings
 from ..clip_duration import clip_duration, validate_clip_length
@@ -70,6 +75,7 @@ from ..stream_source import cleanup_stream_path, cleanup_stream_task, seed_strea
 
 logger = logging.getLogger(__name__)
 PROCESSING_CACHE_VERSION = "20260319_grounded_segments_v1"
+MAX_YOUTUBE_AUTOMATIC_RETRIES = 2
 # What one rendered output is called in progress messages ("Creating part 2/5...").
 OUTPUT_NOUNS = {"series": "part", "recap": "recap", "trailer": "trailer"}
 # Workflows whose outputs only make sense together: a failure leaves no clips.
@@ -630,9 +636,10 @@ class TaskService(ClipEditingMixin):
             )
 
             # Update status to processing
+            polling_gemini = shared_highlights and bool(batch["highlight_plan"].get("gemini_batch"))
             started = await self.task_repo.update_task_status(
-                self.db, task_id, "processing", progress=0,
-                progress_message="Starting...",
+                self.db, task_id, "processing", progress=50 if polling_gemini else 0,
+                progress_message=WAITING_MESSAGE if polling_gemini else "Starting...",
                 expected_statuses=["queued", "processing"],
             )
             if started is False:
@@ -729,7 +736,8 @@ class TaskService(ClipEditingMixin):
                     )
                 result = await render_shared_part(
                     self.db, self.video_service, batch, plan, source_part, url=url, task_id=task_id,
-                    workspace=part_workspace, quality=download_quality, budget=ByteBudget(self.config.youtube_download_max_bytes),
+                    workspace=part_workspace, quality=download_quality,
+                    budget=ByteBudget(self.config.youtube_download_max_bytes, respect_rate_limits=True),
                     should_cancel=should_cancel, progress=update_progress, checkpoint=checkpoint, save_checkpoint=save_checkpoint,
                 )
             else:
@@ -1099,10 +1107,37 @@ class TaskService(ClipEditingMixin):
                 "key_topics": result.get("key_topics"),
             }
 
+        except GeminiBatchPending:
+            if not await defer_gemini_analysis(self.db, batch["id"], task_id):
+                raise TaskCancelled() from None
+            if progress_callback:
+                try:
+                    await progress_callback(50, WAITING_MESSAGE, "queued")
+                except Exception:
+                    logger.warning("Could not publish waiting progress for task %s", task_id)
+            return {"task_id": task_id, "analysis_pending": True}
         except Exception as e:
-            logger.error(f"Error processing task {task_id}: {e}")
             # Clear failed writes before recording the terminal error state.
             await self.db.rollback()
+            if shared_highlights and isinstance(e, YouTubeRateLimited):
+                attempts = task_source_metadata.get("youtube_retry_attempts", 0)
+                if not e.upstream or attempts < MAX_YOUTUBE_AUTOMATIC_RETRIES:
+                    delay = e.retry_seconds
+                    if e.upstream:
+                        delay = max(delay, DEFAULT_RETRY_SECONDS * 2**attempts)
+                        attempts += 1
+                    progress = await defer_youtube_part(
+                        self.db, batch["id"], task_id, seconds=delay, attempts=attempts,
+                    )
+                    if progress is None:
+                        raise TaskCancelled() from None
+                    if progress_callback:
+                        try:
+                            await progress_callback(progress, YOUTUBE_WAITING_MESSAGE, "queued")
+                        except Exception:
+                            logger.warning("Could not publish waiting progress for task %s", task_id)
+                    return {"task_id": task_id, "download_pending": True}
+            logger.error(f"Error processing task {task_id}: {e}")
             if pending_clip_path and pending_clip_path != video_path:
                 try:
                     if pending_clip_path.resolve().is_relative_to(clips_output_dir.resolve()):
@@ -1150,8 +1185,14 @@ class TaskService(ClipEditingMixin):
             message = str(e).lower()
             if is_workflow_error:
                 error_code = e.code
+            elif isinstance(e, (GeminiBatchError, ModelOutputError)):
+                error_code = "analysis_error"
             elif isinstance(e, YouTubeGeoRestrictedError):
                 error_code = "youtube_geo_restricted"
+            elif isinstance(e, YouTubeRateLimited):
+                error_code = "youtube_rate_limited"
+            elif isinstance(e, YouTubeSignInRequired):
+                error_code = "youtube_sign_in_required"
             elif is_age_restricted_error(e):
                 error_code = "youtube_age_restricted"
             elif "download" in message or "youtube" in message:

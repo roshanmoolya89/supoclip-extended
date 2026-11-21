@@ -1,5 +1,6 @@
 {
   "sourceParts": {
+    "waitingForGemini": "Aguardando a análise do Gemini…",
     "planningHighlights": "Buscando os melhores momentos de toda a gravação…",
     "checkingDuration": "Verificando a duração do vídeo…",
     "verifiedDuration": "Duração do vídeo {duration}",
