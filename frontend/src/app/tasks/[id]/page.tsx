@@ -312,6 +312,7 @@ export default function TaskPage() {
   const [socialConnections, setSocialConnections] = useState<SocialConnection[]>([]);
   const [socialProviders, setSocialProviders] = useState<SocialProviderStatus[]>([]);
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>([]);
+  const [publishedClipIds, setPublishedClipIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [matrixOpen, setMatrixOpen] = useState(false);
   const [generateMoreOpen, setGenerateMoreOpen] = useState(false);
@@ -379,8 +380,12 @@ export default function TaskPage() {
     try {
       const response = await fetch(`/api/social/posts?task_id=${params.id}`, { cache: "no-store" });
       if (!response.ok) return;
-      const data = (await response.json()) as { posts?: SocialPost[] };
-      setSocialPosts(data.posts ?? []);
+      const data = (await response.json()) as { posts?: SocialPost[]; published_clip_ids?: string[] };
+      const posts = data.posts ?? [];
+      setSocialPosts(posts);
+      setPublishedClipIds(new Set(data.published_clip_ids ?? posts.flatMap(
+        (post) => post.status === "published" && post.clip_id ? [post.clip_id] : []
+      )));
     } catch {
       // Publishing is optional; never block the task page on it.
     }
@@ -1134,6 +1139,7 @@ export default function TaskPage() {
         taskId={task?.id ?? String(params.id)}
         busy
         best={bestScore > 0 && clip.virality_score === bestScore}
+        published={publishedClipIds.has(clip.id)}
         partTotal={partTotal}
         onOpen={() => setFocusIndex(index)}
         onDownload={() => handleDownloadClip(clip)}
@@ -1152,6 +1158,7 @@ export default function TaskPage() {
       taskId={task?.id ?? String(params.id)}
       busy={pendingAction === clip.id}
       best={bestScore > 0 && clip.virality_score === bestScore}
+      published={publishedClipIds.has(clip.id)}
       partTotal={partTotal}
       selected={selectedClipIds.includes(clip.id)}
       onSelect={task?.status === "completed" && !readOnly ? (checked) => {
@@ -1392,6 +1399,7 @@ export default function TaskPage() {
             taskId={task.id}
             status={task.status}
             editable={task.status === "completed" && !readOnly}
+            publishedClipIds={publishedClipIds}
             locked={renderingClip}
             busyId={pendingAction}
             downloadingAll={isDownloadingAll}
@@ -1412,6 +1420,7 @@ export default function TaskPage() {
               plan={plan}
               taskId={task.id}
               editable={task.status === "completed" && !readOnly && !renderingClip(heroClip)}
+              published={publishedClipIds.has(heroClip.id)}
               busy={pendingAction === heroClip.id || renderingClip(heroClip)}
               onDownload={() => handleDownloadClip(heroClip)}
               actions={publishButton(heroClip)}

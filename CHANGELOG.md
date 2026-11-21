@@ -6,6 +6,9 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-22
 
+- **Improved:** A split recording's batch page shows how many clips each part produced, so you can see the results before opening a part. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Generated clip cards show a Published badge once a clip finishes publishing to a connected account. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Regenerate one part of a split recording as a new generation. The original clips stay available. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Fixed:** Local Docker builds exclude generated browser test and Next.js files so old test runs no longer stall the first page load. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Docker worker health checks read the Redis heartbeat without loading job handlers. Self-hosted installs can also set a CPU limit for the frontend container. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 

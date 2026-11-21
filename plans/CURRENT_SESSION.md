@@ -1,5 +1,26 @@
 # Current Session State & Handoff Index
 
+## Completed — Batch part clip counts (2026-11-22)
+
+- **Work Completed**: The batch page now shows how many clips each part produced beside its source range, including `0 clips` for finished parts without results. The batch response returns a per-part `clips_count`. Added copy in all six locales, a batch page rendering test, and a backend integration assertion. [Archived plan](archive/batch-part-clip-counts.md)
+- **Priority Note**: The merge still requires approval to commit. Frontend and backend sources are mounted into the local Compose services, so the change is live without a rebuild.
+- **Next Task to Handle**: After merge approval, continue phase 2 of [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) by adding model capability checks and generalizing durable batch state.
+- **Handoff Checklist**: Frontend lint and typecheck pass. The batch page test, changelog test, and all six source batch integration tests pass against a disposable PostgreSQL instance. Changes are unstaged on top of the pending merge.
+
+## Completed — Published clip badges (2026-11-22)
+
+- **Work Completed**: Added a Published badge on clip tiles, series parts, recaps, and trailers. The badge updates when publishing completes and uses the full task's published clip IDs. Lint, typecheck, 196 backend tests, 67 frontend tests, and two Playwright checks passed. [Archived plan](archive/published-clip-badges.md)
+- **Priority Note**: The merge still requires approval to commit.
+- **Next Task to Handle**: After merge approval, continue phase 2 of [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) by adding model capability checks and generalizing durable batch state.
+- **Handoff Checklist**: The local Compose app is healthy and serves the updated changelog. The browser test used demo data and mocked publishing. The feature changes are unstaged on top of the pending merge.
+
+## Completed — Regenerate a source part (2026-11-22)
+
+- **Work Completed**: Added a batch-page action to regenerate one finished range using its saved settings. The new run performs fresh analysis and keeps the original generation available. Lint, typecheck, worker and API tests, and browser checks passed. [Archived plan](archive/regenerate-source-part.md)
+- **Priority Note**: Starting the action creates a new generation with normal processing allowance checks. The earlier merge still requires approval to commit.
+- **Next Task to Handle**: After merge approval, resume [provider-aware AI validation and batching](active/provider-aware-ai-batches.md). Long-recording verification remains next in the backlog.
+- **Handoff Checklist**: The feature is available in the local Compose app, the worker heartbeat is healthy, and the disposable test services were removed. The feature changes are unstaged on top of the pending merge.
+
 ## In review — Upstream merge (2026-11-21)
 
 - **Work Completed**: Resolved and staged the merge. Verified animated captions, workspace-scoped scheduling, dynamic edits on split tasks, and the team section picker. Rebuilt the images, passed frontend, MCP, and browser suites, and reproduced the remaining Linux interview test failure on upstream. Removed the comparison worktrees. See the [merge plan](active/merge-upstream-2026-11-21.md) for test results.

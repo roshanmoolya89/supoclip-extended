@@ -146,6 +146,41 @@ test("a completed source part with no clips links to the rest of the batch", asy
   await expect(page.getByRole("button", { name: "Retry part" })).toBeVisible();
 });
 
+test("regenerate a finished source part and open the new generation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
+  await page.route("**/api/tasks/batches/test-batch", route => route.fulfill({ json: {
+    source_title: "Demo recording", source_duration_seconds: 7200, status: "processing", progress: 50,
+    parts: [
+      { task_id: "active-part", part_index: 0, start_seconds: 0, end_seconds: 3600, status: "queued", progress: 0 },
+      { task_id: "finished-part", part_index: 1, start_seconds: 3600, end_seconds: 7200, status: "completed", progress: 100 },
+    ],
+  } }));
+  const keys: string[] = [];
+  await page.route("**/api/tasks/batches/test-batch/regenerate", route => {
+    expect(route.request().postDataJSON()).toEqual({ task_id: "finished-part" });
+    keys.push(route.request().headers()["idempotency-key"]);
+    return keys.length === 1
+      ? route.fulfill({ status: 503, json: { detail: "Please try again" } })
+      : route.fulfill({ json: { task_id: "one", batch_id: "new-batch" } });
+  });
+
+  await page.goto("/tasks/batches/test-batch");
+  await expect(page.getByRole("button", { name: "Regenerate part", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Regenerate part", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog", { name: "Regenerate part 2?" });
+  await expect(confirmation).toContainText("01:00:00–02:00:00");
+  await expect(confirmation).toContainText("Your existing clips stay available.");
+  await confirmation.screenshot({ path: "test-results/regenerate-source-part.png" });
+  await confirmation.getByRole("button", { name: "Regenerate part", exact: true }).click();
+  await expect(confirmation.getByRole("alert")).toHaveText("Please try again");
+  await confirmation.getByRole("button", { name: "Regenerate part", exact: true }).click();
+  await expect(page).toHaveURL(/\/tasks\/one$/);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+});
+
 test("paste and blur check the latest link and temporary failures can be retried", async ({ page }) => {
   const firstUrl = "https://www.twitch.tv/videos/100654321";
   const secondUrl = "https://www.twitch.tv/videos/100654322";
@@ -248,6 +283,38 @@ test("results send editing to the selected clip and expose one status badge", as
   await page.screenshot({ path: "test-results/results-polish.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("clip cards show Published after a social upload finishes", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/tasks/one", route => route.fulfill({ json: { ...generation, clips_count: 3 } }));
+  await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips: [
+    { ...clip, hook_title: "Already published" },
+    { ...clip, id: "second", clip_order: 2, hook_title: "Publishing now", virality_score: 70 },
+    { ...clip, id: "third", clip_order: 3, hook_title: "Scheduled for later", virality_score: 65 },
+  ] } }));
+  await page.route("**/api/social/providers", route => route.fulfill({ json: { providers: [] } }));
+  await page.route("**/api/social/connections", route => route.fulfill({ json: { connections: [] } }));
+  let finished = false;
+  await page.route("**/api/social/posts?task_id=one", route => route.fulfill({ json: { posts: [
+    { id: "post-2", clip_id: "second", provider: "youtube", status: finished ? "published" : "publishing", privacy_level: "public" },
+    { id: "post-3", clip_id: "third", provider: "youtube", status: "scheduled", privacy_level: "public" },
+  ], published_clip_ids: finished ? [clip.id, "second"] : [clip.id] } }));
+  await page.goto("/tasks/one");
+
+  const articles = page.getByRole("article");
+  const badge = (title: string) => articles
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) })
+    .getByText("Published", { exact: true });
+  await expect(badge("Already published")).toBeVisible();
+  await expect(badge("Publishing now")).toHaveCount(0);
+  await expect(badge("Scheduled for later")).toHaveCount(0);
+
+  finished = true;
+  await expect(badge("Publishing now")).toBeVisible({ timeout: 10_000 });
+  await expect(badge("Scheduled for later")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: "test-results/published-clip-cards.png", fullPage: true });
 });
 
 test("generation list refreshes active jobs without losing selection", async ({ page }) => {

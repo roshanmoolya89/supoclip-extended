@@ -33,8 +33,12 @@
     "partialFailure": "Einige Teile sind fehlgeschlagen",
     "batchProgress": "Fortschritt aller Teile",
     "partLabel": "Teil {part}",
+    "partClips": "{count, plural, one {# Clip} other {# Clips}}",
     "partDeleted": "Gelöscht",
     "retryPart": "Erneut versuchen",
+    "regeneratePart": "Abschnitt neu generieren",
+    "regeneratePartTitle": "Abschnitt {part} neu generieren?",
+    "regeneratePartDescription": "Eine neue Generierung verarbeitet {start}–{end}. Deine vorhandenen Clips bleiben verfügbar.",
     "viewPart": "Teil anzeigen"
   },
   "greeting": {

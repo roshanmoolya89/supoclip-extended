@@ -83,7 +83,7 @@ from ...workers.progress import ProgressTracker
 from ...config import get_config
 from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url, has_verified_duration
 from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
-from ...source_parts import available_part_sizes, parse_source_selection, plan_source_parts
+from ...source_parts import SourcePart, available_part_sizes, parse_source_selection, plan_source_parts
 from ...stream_source import (
     PREFLIGHT_DEADLINE_SECONDS as STREAM_PREFLIGHT_DEADLINE_SECONDS,
     StreamDurationUnavailableError,
@@ -1487,6 +1487,101 @@ async def retry_task_batch_part(batch_id: str, request: Request, db: AsyncSessio
         if part["task_id"] and part["task_id"] == data.get("task_id") and part["status"] == "error":
             return await resume_task(part["task_id"], request, db)
     raise HTTPException(status_code=422, detail="Choose a failed part of this batch.")
+
+
+@router.post("/batches/{batch_id}/regenerate")
+async def regenerate_task_batch_part(batch_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Queue a new generation for one part, preserving the original task and clips."""
+    ctx = await _get_auth_context(request, db)
+    task_id = (await _read_json_object(request)).get("task_id")
+    if not isinstance(task_id, str) or not task_id:
+        raise HTTPException(status_code=422, detail="Choose a part to regenerate.")
+    task = await TaskRepository.get_task_by_id(db, task_id)
+    if ctx.team_id or not task or task["user_id"] != ctx.user_id or task.get("batch_id") != batch_id:
+        raise HTTPException(status_code=404, detail="Part not found in this batch.")
+    if task["status"] not in {"completed", "error", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Wait for this part to finish before regenerating it.")
+
+    idempotency = _task_idempotency(request, {"regenerate_part": task_id}, None)
+    if idempotency is None:
+        raise HTTPException(status_code=422, detail="An Idempotency-Key is required to regenerate a part.")
+    replay = await _replay_task(db, ctx.user_id, idempotency)
+    if replay is not None:
+        return replay
+
+    batch = await task_batch_repository.get_batch_source(db, batch_id)
+    source_url, source_type = task.get("source_url"), task.get("source_type")
+    if not batch or not source_url or not source_type:
+        raise HTTPException(status_code=422, detail="The original source is unavailable.")
+    part = SourcePart(task["part_start_seconds"], task["part_end_seconds"])
+    stored = await _load_task_source_metadata(task_id, db=db)
+    clip_length = normalize_clip_length(stored.get("clip_length"))
+    spec = workflow_spec_from_task(task, clip_length)
+    try:
+        check_source_duration(spec, part.duration)
+    except WorkflowRequestError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
+    if not spec.legacy and not await workflow_allowed_for(
+        db, ctx.user_id, spec.workflow, platform=client_platform(request)
+    ):
+        error = workflow_not_available()
+        raise HTTPException(status_code=error.status, detail=error.to_detail())
+    edit_style = read_edit_style(task.get("edit_style"))
+    if fx_active(edit_style, task.get("caption_template")) and not await _dynamic_edits_enabled(db, request, ctx.user_id):
+        raise _dynamic_edits_not_available()
+
+    config = get_config()
+    duration = batch["source_duration_seconds"]
+    source_limit = config.max_source_video_duration_seconds
+    source_settings = {key: stored[key] for key in ("campaign_creator", "stream_resolution") if key in stored}
+    metadata = _merge_task_source_metadata(
+        {**source_settings, "clip_length": clip_length, "reanalyze_part": True},
+        source_url=source_url, source_type=source_type,
+        output_format=stored.get("output_format", "vertical"), add_subtitles=stored.get("add_subtitles", True),
+        cleanup_settings=new_task_cleanup_settings(stored),
+    )
+    try:
+        async with generation_allowance_guard(db, ctx.user_id, enabled=config.monetization_enabled):
+            replay = await _replay_task(db, ctx.user_id, idempotency)
+            if replay is not None:
+                return replay
+            billing = await BillingService(db).assert_can_create_task(ctx.user_id, part.duration)
+            part_limit, _ = _source_processing_limits(config, billing, source_type)
+            if duration > source_limit or part.duration > part_limit:
+                raise HTTPException(status_code=422, detail="This part exceeds the current video duration limit.")
+            async with source_guard(db, source_url):
+                new_batch_id = await task_batch_repository.create_batch(
+                    db, user_id=ctx.user_id, url=source_url, source_type=source_type,
+                    title=task["source_title"], duration=duration, source_limit=source_limit,
+                    selection={"mode": "single_range", "range_start_seconds": part.start, "range_end_seconds": part.end},
+                    parts=[part], source_metadata=metadata, charge_minutes=config.monetization_enabled,
+                    idempotency=idempotency,
+                    task_options={
+                        "font_family": task["font_family"],
+                        "font_size": task["font_size"],
+                        "font_color": task["font_color"],
+                        "caption_template": task["caption_template"],
+                        "include_broll": task["include_broll"],
+                        "processing_mode": task["processing_mode"],
+                        "workflow": task["workflow"],
+                        "workflow_options": task["workflow_options"],
+                        "campaign_id": task["campaign_id"],
+                        "edit_style": edit_style.to_json(),
+                    },
+                )
+    except TaskIdempotencyReplay:
+        replay = await _replay_task(db, ctx.user_id, idempotency)
+        if replay is None:
+            raise
+        return replay
+    except GenerationAllowanceBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"Retry-After": "1"}) from exc
+    except BillingLimitExceeded as exc:
+        raise HTTPException(status_code=402, detail=exc.summary.get("reason") or "Your plan has no processing allowance left.") from exc
+
+    queue = getattr(request.app.state, "queue_adapter", JobQueue)
+    await task_batch_repository.dispatch_batch_parts(db, queue, batch_id=new_batch_id)
+    return await task_batch_repository.get_batch(db, ctx.user_id, new_batch_id)
 
 
 @router.get("/billing/summary")

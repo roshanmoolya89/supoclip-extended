@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Copy, Download, Loader2, Play, RotateCcw, Scissors } from "lucide-react";
 import { ClipCover } from "@/components/app/clip-cover";
+import { ClipPublishedBadge } from "@/components/app/clip-published-badge";
 import { DownloadAllButton } from "@/components/app/download-all-button";
 import { isPart, partTitle, type WallClip } from "@/components/app/clip-wall";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,7 @@ export function unfinishedSeries(
 }
 
 export function SeriesView<C extends WallClip>({
-  clips, plan, taskId, status, editable, locked, busyId, downloadingAll, toolbar,
+  clips, plan, taskId, status, editable, publishedClipIds, locked, busyId, downloadingAll, toolbar,
   onOpen, onDownload, onDownloadAll, onResume, resumeDisabled, renderActions,
 }: {
   clips: C[];
@@ -56,6 +57,7 @@ export function SeriesView<C extends WallClip>({
   taskId: string;
   status: string;
   editable: boolean;
+  publishedClipIds?: ReadonlySet<string>;
   /** Parts being re-rendered: no download, no studio until the job ends. */
   locked?: (clip: C) => boolean;
   /** The clip whose download or export is running. */
@@ -104,6 +106,7 @@ export function SeriesView<C extends WallClip>({
             total={total}
             taskId={taskId}
             editable={editable && !locked?.(clip)}
+            published={publishedClipIds?.has(clip.id)}
             busy={busyId === clip.id || locked?.(clip) === true}
             onOpen={() => onOpen(clip)}
             onDownload={() => onDownload(clip)}
@@ -115,11 +118,12 @@ export function SeriesView<C extends WallClip>({
   );
 }
 
-function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, actions }: {
+function SeriesPart({ clip, total, taskId, editable, published, busy, onOpen, onDownload, actions }: {
   clip: WallClip;
   total: number;
   taskId: string;
   editable: boolean;
+  published?: boolean;
   busy: boolean;
   onOpen: () => void;
   onDownload: () => void;
@@ -156,7 +160,10 @@ function SeriesPart({ clip, total, taskId, editable, busy, onOpen, onDownload, a
       </button>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <p className="text-xs font-medium tabular-nums text-muted-foreground">{label}</p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-xs font-medium tabular-nums text-muted-foreground">{label}</p>
+          {published && <ClipPublishedBadge />}
+        </div>
         <h3 className="mt-0.5 text-base font-semibold leading-snug">{title}</h3>
         {endsOn && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{t("endsOn", { text: endsOn })}</p>}
 

@@ -33,8 +33,12 @@
     "partialFailure": "部分处理失败",
     "batchProgress": "批次进度",
     "partLabel": "第 {part} 段",
+    "partClips": "{count, plural, one {# 个片段} other {# 个片段}}",
     "partDeleted": "已删除",
     "retryPart": "重试此段",
+    "regeneratePart": "重新生成此段",
+    "regeneratePartTitle": "重新生成第 {part} 段？",
+    "regeneratePartDescription": "新的生成任务将处理 {start}–{end}。已有片段仍可使用。",
     "viewPart": "查看此段"
   },
   "greeting": {

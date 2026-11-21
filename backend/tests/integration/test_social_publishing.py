@@ -83,6 +83,34 @@ async def test_schedule_publish_and_metrics_with_real_repository(
 
 
 @pytest.mark.asyncio
+async def test_task_posts_include_published_clips_beyond_the_list_limit(
+    social_setup, client, db_session, auth_headers,
+):
+    _, payload = social_setup
+    task_id = payload["task_id"]
+    scheduled_clip = await create_clip(db_session, task_id=task_id, clip_order=2)
+    await db_session.execute(
+        text(
+            """
+            INSERT INTO social_posts (user_id, task_id, clip_id, provider, status, created_at)
+            VALUES
+                ('user-1', :task_id, :published_clip, 'youtube', 'published', NOW() - INTERVAL '2 days'),
+                ('user-1', :task_id, :published_clip, 'youtube', 'published', NOW() - INTERVAL '1 day'),
+                ('user-1', :task_id, :scheduled_clip, 'youtube', 'scheduled', NOW())
+            """
+        ),
+        {"task_id": task_id, "published_clip": payload["clip_id"], "scheduled_clip": scheduled_clip["id"]},
+    )
+    await db_session.commit()
+
+    response = await client.get("/social/posts", headers=auth_headers, params={"task_id": task_id, "limit": 1})
+    assert response.status_code == 200
+    data = response.json()
+    assert [post["clip_id"] for post in data["posts"]] == [scheduled_clip["id"]]
+    assert data["published_clip_ids"] == [payload["clip_id"]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("is_admin", [True, False])
 async def test_youtube_admin_trial_enforces_api_and_worker_gates(
     social_setup, app, client, db_session, auth_headers, monkeypatch, is_admin,

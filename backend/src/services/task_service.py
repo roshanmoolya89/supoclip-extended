@@ -669,7 +669,10 @@ class TaskService(ClipEditingMixin):
             )
             # A picked part's stored analysis holds segments already moved onto
             # the source's timeline, so it is never read back or shared.
-            skip_analysis_cache = bool(performance_context) or source_range is not None
+            skip_analysis_cache = (
+                bool(performance_context) or source_range is not None
+                or (source_part is not None and task_source_metadata.get("reanalyze_part") is True)
+            )
             if skip_analysis_cache:
                 cached_analysis_json = None
             input_key = checkpoint_input_key(url, source_type, processing_mode, clip_length, self.config)

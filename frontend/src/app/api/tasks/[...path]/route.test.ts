@@ -18,6 +18,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("forwards the idempotency key for regenerating a part", async () => {
+  const regeneratePath = ["batches", "batch", "regenerate"];
+  vi.mocked(fetchBackend).mockResolvedValue(Response.json({ task_id: "new-part" }));
+  const request = new Request("https://app.example/api/tasks/" + regeneratePath.join("/"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": "demo-regeneration" },
+    body: JSON.stringify({ task_id: "original-part" }),
+  });
+
+  await POST(request, context(regeneratePath));
+
+  expect(fetchBackend).toHaveBeenCalledWith("/tasks/batches/batch/regenerate", expect.objectContaining({
+    method: "POST", userId: "owner", extraHeaders: expect.objectContaining({ "Idempotency-Key": "demo-regeneration" }),
+  }));
+});
+
 it("preserves the busy export response and retry guidance for hosted clients", async () => {
   const body = { detail: "This task's clips are being edited. Try again in a moment.", trace_id: "export-race-test" };
   vi.mocked(fetchBackend).mockResolvedValue(Response.json(body, {

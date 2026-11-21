@@ -8,6 +8,7 @@ import {
   Play, Scissors, Share2, Star, Trash2, TrendingUp,
 } from "lucide-react";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
+import { ClipPublishedBadge } from "@/components/app/clip-published-badge";
 import { ClipSocialCopy } from "@/components/app/clip-social-copy";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
@@ -92,12 +93,13 @@ function sourceMoments(clip: WallClip): SourceRange[] | null {
   return Array.isArray(ranges) && ranges.length > 1 ? ranges : null;
 }
 
-export function ClipTile({ clip, taskId, busy, best, editable, partTotal, selected, onSelect, onOpen, onDownload, onDelete }: {
+export function ClipTile({ clip, taskId, busy, best, editable, published, partTotal, selected, onSelect, onOpen, onDownload, onDelete }: {
   clip: WallClip;
   taskId: string;
   busy: boolean;
   best: boolean;
   editable: boolean;
+  published?: boolean;
   /** Parts in the series, for the "Part n of N" badge. */
   partTotal?: number;
   selected?: boolean;
@@ -178,7 +180,10 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, select
         ) : (
           <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
         )}
-        <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
+          {published && <ClipPublishedBadge />}
+        </div>
         <div className="mt-2 flex items-center gap-1">
           <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
             {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>

@@ -485,7 +485,7 @@ class TaskRepository:
         if not row:
             return None
 
-        return {
+        task = {
             "id": row.id,
             "user_id": row.user_id,
             "team_id": getattr(row, "team_id", None),

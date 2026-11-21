@@ -975,6 +975,31 @@ async def test_preset_task_reuses_cached_transcript_with_its_own_analysis():
 
 
 @pytest.mark.asyncio
+async def test_regenerated_part_reuses_the_transcript_with_fresh_analysis(monkeypatch, tmp_path):
+    service = build_task_service()
+    service.config.temp_dir = str(tmp_path)
+    service.config.monetization_enabled = False
+    service.task_repo.get_task_by_id.return_value = {
+        "status": "queued", "batch_id": "batch-1", "part_start_seconds": 60, "part_end_seconds": 120,
+    }
+    service.task_repo.load_source_metadata.return_value = {"reanalyze_part": True}
+    service.cache_repo.get_cache.return_value = {
+        "transcript_text": "Saved transcript", "analysis_json": '{"highlights": []}',
+    }
+    monkeypatch.setattr(task_service_module, "get_batch_source", AsyncMock(return_value={
+        "cancelled_at": None, "highlight_plan": None,
+    }))
+    monkeypatch.setattr(task_service_module, "restore_clip_timeline", lambda clip, *_args: clip)
+
+    await service.process_task(task_id="task-1", url="upload://source.mp4", source_type="video_url")
+
+    options = service.video_service.process_video_complete.await_args.kwargs
+    assert options["part_range"] == (60, 120)
+    assert options["cached_transcript"] == "Saved transcript"
+    assert options["cached_analysis_json"] is None
+
+
+@pytest.mark.asyncio
 async def test_auto_task_keeps_its_analysis_on_the_source_row():
     service = build_task_service()
     await service.process_task(task_id="task-1", url="upload://source.mp4", source_type="upload")

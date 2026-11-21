@@ -632,6 +632,24 @@ class SocialRepository:
         return [SocialRepository.serialize_post(row) for row in result.fetchall()]
 
     @staticmethod
+    async def list_published_clip_ids(
+        db: AsyncSession, user_id: str, task_id: str, *, team_id: Optional[str] = None,
+    ) -> List[str]:
+        scope = "team_id = :team_id" if team_id else "user_id = :user_id AND team_id IS NULL"
+        result = await db.execute(
+            text(
+                f"""
+                SELECT DISTINCT clip_id
+                FROM social_posts
+                WHERE {scope} AND task_id = :task_id
+                    AND status = 'published' AND clip_id IS NOT NULL
+                """
+            ),
+            {"user_id": user_id, "team_id": team_id, "task_id": task_id},
+        )
+        return list(result.scalars())
+
+    @staticmethod
     async def update_post(db: AsyncSession, post_id: str, **fields: Any) -> None:
         unknown = set(fields) - _POST_UPDATABLE_COLUMNS
         if unknown:

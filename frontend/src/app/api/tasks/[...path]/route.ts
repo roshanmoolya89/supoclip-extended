@@ -41,6 +41,9 @@ async function proxyTaskRequest(
       ...(request.headers.get("if-range")
         ? { "If-Range": request.headers.get("if-range") as string }
         : {}),
+      ...(request.headers.get("idempotency-key")
+        ? { "Idempotency-Key": request.headers.get("idempotency-key") as string }
+        : {}),
     },
     body,
     cache: "no-store",

@@ -957,6 +957,11 @@ class SocialService:
             **_team_kw(team_id),
         )
 
+    async def list_published_clip_ids(
+        self, user_id: str, task_id: str, *, team_id: Optional[str] = None,
+    ) -> List[str]:
+        return await self.repo.list_published_clip_ids(self.db, user_id, task_id, team_id=team_id)
+
     async def get_post(
         self, user_id: str, post_id: str, *, team_id: Optional[str] = None
     ) -> Dict[str, Any]:

@@ -29,6 +29,9 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
+| 2026-11-22 | Batch part clip counts | [Archived plan](archive/batch-part-clip-counts.md) | The batch page shows how many clips each part produced, including zero for finished parts. |
+| 2026-11-22 | Published clip badges | [Archived plan](archive/published-clip-badges.md) | Generated clip cards show Published when a connected account finishes posting the clip. |
+| 2026-11-22 | Regenerate a source part | [Archived plan](archive/regenerate-source-part.md) | Starts a fresh generation for the selected range and preserves the previous clips. |
 | 2026-11-21 | Source batch empty part | [Archived plan](archive/source-batch-empty-part.md) | Empty parts link to the full batch. The reported batch has ten saved highlights awaiting YouTube video access. |
 | 2026-11-21 | Model-specific Gemini Batch output limits | [Archived plan](archive/gemini-batch-model-output-limits.md) | Checks the configured model before submission and reduces requested candidates when the output budget is smaller. |
 | 2026-11-21 | Gemini Batch output recovery | [Archived plan](archive/gemini-batch-output-recovery.md) | Updated the request schema and output limits, recovered six windows from the completed job, and verified local retry readiness. |

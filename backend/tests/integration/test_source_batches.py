@@ -7,7 +7,7 @@ from sqlalchemy import text
 from src.api.routes import tasks
 from src.repositories.task_batch_repository import dispatch_batch_parts
 from src.repositories.task_repository import TaskRepository
-from tests.fixtures.factories import create_user
+from tests.fixtures.factories import create_clip, create_user
 from tests.integration.test_upload_idempotency import _headers_for
 
 
@@ -240,3 +240,67 @@ async def test_hosted_batch_charges_each_part_once_and_reuses_refunded_rows(clie
     retried = await client.post(f"/tasks/batches/{batch['batch_id']}/retry", json={"task_id": failed}, headers=headers)
     assert retried.status_code == 200, retried.text
     assert await ledger() == [(90, True), (5, True)]
+
+
+@pytest.mark.asyncio
+async def test_regenerating_a_part_preserves_the_previous_batch(client, app, db_session, monkeypatch, feature_flag):
+    owner, stranger = str(uuid4()), str(uuid4())
+    await create_user(db_session, user_id=owner, plan="scale", subscription_status="active")
+    await create_user(db_session, user_id=stranger)
+    config = app.state.config
+    config.monetization_enabled = True
+    config.scale_youtube_max_video_duration = 10800
+    config.max_source_part_duration_seconds = 5400
+    config.max_source_video_duration_seconds = 43200
+    config.youtube_shared_batch_transcript = True
+    await feature_flag("dynamic_edits", web_enabled=True)
+
+    async def preflight(*_args):
+        return {"duration": 7200, "title": "Demo recording"}
+
+    monkeypatch.setattr(tasks, "_preflight_youtube_source", preflight)
+    headers = _headers_for(owner)
+    created = await client.post("/tasks/", headers={**headers, "Idempotency-Key": "demo-source-batch"}, json={
+        "source": {"url": "https://youtu.be/AbCdEfG1234"},
+        "source_processing": {"mode": "split_full_source", "part_size_seconds": 3600},
+        "edit_style": {"intensity": "bold", "music": False},
+        "output_format": "vertical_fit",
+        "clip_length": "short",
+        "cut_long_pauses": False,
+    })
+    assert created.status_code == 200, created.text
+    batch = created.json()
+    assert batch["is_planning"]
+    original_id = batch["parts"][1]["task_id"]
+    await TaskRepository.update_task_status(db_session, original_id, "completed", progress=100)
+    original_clip = await create_clip(db_session, task_id=original_id)
+    batch_view = (await client.get(f"/tasks/batches/{batch['batch_id']}", headers=headers)).json()
+    assert [part["clips_count"] for part in batch_view["parts"]] == [0, 1]
+    path = f"/tasks/batches/{batch['batch_id']}/regenerate"
+    headers["Idempotency-Key"] = "demo-regenerate-part"
+
+    assert (await client.post(path, headers=_headers_for(stranger), json={"task_id": original_id})).status_code == 404
+    assert (await client.post(path, headers=headers, json={"task_id": batch["parts"][0]["task_id"]})).status_code == 409
+    queued = len(app.state.queue_adapter.enqueued_jobs)
+    regenerated = await client.post(path, headers=headers, json={"task_id": original_id})
+    assert regenerated.status_code == 200, regenerated.text
+    result = regenerated.json()
+    new_id = result["task_id"]
+    assert new_id != original_id
+    assert result["batch_id"] != batch["batch_id"]
+    assert result["is_planning"] is False
+    assert [(p["start_seconds"], p["end_seconds"]) for p in result["parts"]] == [(3600, 7200)]
+    assert (await client.post(path, headers=headers, json={"task_id": original_id})).json()["task_id"] == new_id
+    assert len(app.state.queue_adapter.enqueued_jobs) == queued + 1
+
+    original = await TaskRepository.get_task_by_id(db_session, original_id)
+    new_task = await TaskRepository.get_task_by_id(db_session, new_id)
+    assert original["batch_id"] == batch["batch_id"] and original["status"] == "completed"
+    assert original["generated_clips_ids"] == [original_clip["id"]]
+    assert new_task["edit_style"] == original["edit_style"] and not new_task["generated_clips_ids"]
+    metadata = await TaskRepository.load_source_metadata(db_session, new_id)
+    assert metadata["reanalyze_part"] is True
+    assert metadata["output_format"] == "vertical_fit"
+    assert metadata["clip_length"] == "short" and metadata["cut_long_pauses"] is False
+    charged = await db_session.scalar(text("SELECT sum(minutes) FROM minute_usage_events WHERE user_id = :user"), {"user": owner})
+    assert charged == 180

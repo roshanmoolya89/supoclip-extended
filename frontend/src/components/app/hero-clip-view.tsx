@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Download, Loader2, Scissors } from "lucide-react";
+import { ClipPublishedBadge } from "@/components/app/clip-published-badge";
 import { sourceTimestamp, type WallClip } from "@/components/app/clip-wall";
 import { ClipSocialCopy } from "@/components/app/clip-social-copy";
 import { Button } from "@/components/ui/button";
@@ -78,12 +79,13 @@ function activeMoment(moments: HeroMoment[], time: number) {
 }
 
 /** A recap or trailer: one centred 9:16 player with its points or beats. */
-export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onDownload, actions }: {
+export function HeroClipView({ workflow, clip, plan, taskId, editable, published, busy, onDownload, actions }: {
   workflow: "recap" | "trailer";
   clip: WallClip;
   plan?: WorkflowPlan | null;
   taskId: string;
   editable: boolean;
+  published?: boolean;
   busy: boolean;
   onDownload: () => void;
   /** Extra actions (publishing). */
@@ -138,7 +140,10 @@ export function HeroClipView({ workflow, clip, plan, taskId, editable, busy, onD
       </div>
 
       <div className="min-w-0">
-        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t(`workflowBadge.${workflow}`)} · <span className="tabular-nums">{formatClipDuration(clip.duration)}</span></p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t(`workflowBadge.${workflow}`)} · <span className="tabular-nums">{formatClipDuration(clip.duration)}</span></p>
+          {published && <ClipPublishedBadge />}
+        </div>
         <h2 className="mt-1.5 font-display text-2xl font-bold leading-tight tracking-tight">{title}</h2>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">

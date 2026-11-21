@@ -222,7 +222,8 @@ async def list_posts(
     limit: int = 100,
 ):
     ctx = await _allowed_context(request, db)
-    posts = await _service(request, db).list_posts(
+    service = _service(request, db)
+    posts = await service.list_posts(
         ctx.user_id,
         task_id=task_id,
         clip_id=clip_id,
@@ -230,7 +231,12 @@ async def list_posts(
         limit=limit,
         team_id=ctx.team_id,
     )
-    return {"posts": posts, "total": len(posts)}
+    response: Dict[str, Any] = {"posts": posts, "total": len(posts)}
+    if task_id and not clip_id and not status:
+        response["published_clip_ids"] = await service.list_published_clip_ids(
+            ctx.user_id, task_id, team_id=ctx.team_id,
+        )
+    return response
 
 
 @router.post("/captions")

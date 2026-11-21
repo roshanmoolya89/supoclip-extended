@@ -192,6 +192,7 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
                (b.highlight_plan->>'gemini_batch' IS NOT NULL) AS waiting_for_gemini,
                t.id AS task_id, t.part_index, t.part_start_seconds, t.part_end_seconds,
                t.status, t.progress, t.progress_message,
+               (SELECT COUNT(*) FROM generated_clips c WHERE c.task_id = t.id) AS clips_count,
                CASE WHEN t.part_dispatched_at IS NULL THEN t.source_metadata->>'youtube_retry_at' END AS youtube_retry_at
         FROM task_batches b LEFT JOIN tasks t ON t.batch_id = b.id
         WHERE b.user_id = :user AND b.id = :batch ORDER BY t.part_index
@@ -214,6 +215,7 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
             "task_id": row.get("task_id"), "part_index": index,
             "start_seconds": part.start, "end_seconds": part.end, "status": status,
             "progress": progress, "progress_message": row.get("progress_message"),
+            "clips_count": int(row.get("clips_count") or 0),
             "youtube_retry_at": row.get("youtube_retry_at") if status == "queued" else None,
         })
     statuses = {part["status"] for part in parts}

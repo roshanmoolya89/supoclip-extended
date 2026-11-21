@@ -33,8 +33,12 @@
     "partialFailure": "Beberapa bagian gagal",
     "batchProgress": "Progres kumpulan bagian",
     "partLabel": "Bagian {part}",
+    "partClips": "{count, plural, one {# clip} other {# clip}}",
     "partDeleted": "Dihapus",
     "retryPart": "Coba lagi",
+    "regeneratePart": "Buat ulang bagian",
+    "regeneratePartTitle": "Buat ulang bagian {part}?",
+    "regeneratePartDescription": "Proses baru akan memproses {start}–{end}. Klip yang sudah ada tetap tersedia.",
     "viewPart": "Lihat bagian"
   },
   "greeting": {

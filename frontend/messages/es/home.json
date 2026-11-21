@@ -33,8 +33,12 @@
     "partialFailure": "Algunas partes fallaron",
     "batchProgress": "Progreso del lote",
     "partLabel": "Parte {part}",
+    "partClips": "{count, plural, one {# clip} other {# clips}}",
     "partDeleted": "Eliminada",
     "retryPart": "Reintentar",
+    "regeneratePart": "Regenerar parte",
+    "regeneratePartTitle": "¿Regenerar la parte {part}?",
+    "regeneratePartDescription": "Una nueva generación procesará {start}–{end}. Tus clips anteriores seguirán disponibles.",
     "viewPart": "Ver parte"
   },
   "greeting": {

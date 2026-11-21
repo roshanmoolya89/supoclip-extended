@@ -89,7 +89,7 @@ function task(overrides: Json = {}): Json {
 
 let created: Json | null = null;
 
-function serve(taskBody: Json, clips: Json[]) {
+function serve(taskBody: Json, clips: Json[], posts: Json[] = []) {
   created = null;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).includes("/api/tasks/workflows")) {
@@ -102,6 +102,7 @@ function serve(taskBody: Json, clips: Json[]) {
     }
     if (url === "/api/tasks/task-1") return Response.json(taskBody);
     if (url === "/api/tasks/task-1/clips") return Response.json({ clips });
+    if (url === "/api/social/posts?task_id=task-1") return Response.json({ posts });
     return Response.json({});
   }));
 }
@@ -142,12 +143,14 @@ describe("task page workflows", () => {
           { code: "CHAPTERS_LEFT_OUT", params: { chapters: "Priest killed by falling cross" } },
         ],
       },
-    }), parts);
+    }), parts, [{ id: "post-1", clip_id: "clip-2", status: "published" }]);
     renderPage();
 
     const series = await screen.findByRole("region", { name: "Series · 3 parts" });
     const titles = within(series).getAllByRole("heading").map((heading) => heading.textContent);
     expect(titles).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
+    const published = await within(series).findByText("Published", { exact: true });
+    expect(published.closest("li")).toHaveTextContent("Chapter 2");
     expect(screen.getAllByText(/^Part \d of 3$/)).toHaveLength(3);
     expect(screen.getByText("Series · 3 parts")).toBeInTheDocument();
     expect(screen.getByText("How we almost lost the company")).toBeInTheDocument();
@@ -336,10 +339,11 @@ describe("task page workflows", () => {
       workflow_role: "recap",
       hook_title: "Three rules for pricing",
       workflow_meta: { ranges: [[10, 20], [300, 320]], points: [{ label: "Signal", kind: "opener", range_index: 0, output_start: 0 }, { label: "Raise", kind: "point", range_index: 1, output_start: 10 }] },
-    })]);
+    })], [{ id: "post-1", clip_id: "clip-1", status: "published" }]);
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "Covers 1 point" })).toBeInTheDocument();
+    expect(await screen.findByText("Published", { exact: true })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Three rules for pricing" })).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
