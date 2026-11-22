@@ -172,10 +172,11 @@ describe("supported video source URLs", () => {
     "https://www.youtube.com/embed/ai1gIWacf0I",
   ])("accepts YouTube link %s", (url) => expect(validateVideoSourceUrl(url)).toEqual({ source: "youtube" }));
   it("rejects a YouTube page that is not a video", () => expect(validateVideoSourceUrl("https://www.youtube.com/@creator").error).toBe("Enter a valid YouTube video URL."));
-  it.each(["https://twitch.tv/creator", "https://kick.com/creator"])("rejects live URL %s", (url) => expect(validateVideoSourceUrl(url).error).toContain("Live streams aren't supported"));
+  it("accepts a Twitch live channel", () => expect(validateVideoSourceUrl("https://twitch.tv/creator")).toEqual({ source: "twitch" }));
+  it("rejects a Kick live channel", () => expect(validateVideoSourceUrl("https://kick.com/creator").error).toContain("Live streams aren't supported"));
   it.each([
-    ["https://www.twitch.tv/videos", "Enter a valid Twitch VOD or clip URL."],
-    ["https://www.twitch.tv/creator/videos", "Enter a valid Twitch VOD or clip URL."],
+    ["https://www.twitch.tv/videos", "Enter a valid Twitch live channel, VOD, or clip URL."],
+    ["https://www.twitch.tv/creator/videos", "Enter a valid Twitch live channel, VOD, or clip URL."],
     ["https://kick.com/creator/about", "Enter a valid Kick VOD or clip URL."],
     ["https://kick.com/video/not-a-uuid", "Enter a valid Kick VOD or clip URL."],
   ])("gives an unsupported-URL message for %s", (url, message) => expect(validateVideoSourceUrl(url).error).toBe(message));

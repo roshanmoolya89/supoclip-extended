@@ -1,11 +1,8 @@
 """Task creation when a source's length can't be verified.
 
-An in-progress livestream reports a length of 0 (YouTube P0D) or none at all
-(Twitch/Kick VODs of a running stream). The preflight doesn't try to detect
-live streams: after the bounded metadata fallback, a zero or missing length
-gets a 422 saying the video *may* be a livestream in progress. Provider and
-network failures keep their own errors. Either way no task is created and no
-minutes are charged.
+Explicitly active broadcasts use a measured capture window. A video with an
+unknown length still gets a 422 after bounded metadata fallback. Provider and
+network errors retain their own messages.
 """
 
 from types import SimpleNamespace
@@ -45,9 +42,8 @@ def assert_maybe_live_message(detail, platform):
     assert detail["code"] == "VIDEO_DURATION_UNAVAILABLE"
     message = detail["message"]
     assert f"couldn't verify this {platform} video's length" in message
-    assert "may be a livestream that's still in progress" in message
-    assert "isn't supported yet" in message
-    assert "try again" in message and "completed recording" in message
+    assert "may be a recording that is still in progress" in message
+    assert "try again" in message
     assert "No minutes were used" in message
 
 
@@ -150,8 +146,7 @@ def test_youtube_all_providers_failing_still_returns_none(youtube_config, monkey
 
 
 @pytest.mark.asyncio
-async def test_youtube_active_live_stream_gets_maybe_live_message(youtube_config, monkeypatch, creation):
-    """The incident: yt-dlp gives no length, the Data API reports P0D."""
+async def test_youtube_active_broadcast_queues_a_finite_capture(youtube_config, monkeypatch, creation):
     youtube_config.youtube_metadata_provider = YOUTUBE_METADATA_PROVIDER_YTDLP
     monkeypatch.setattr(youtube_utils, "_fetch_video_info_with_ytdlp", lambda _url, **_k: {"duration": None})
     monkeypatch.setattr(
@@ -163,11 +158,10 @@ async def test_youtube_active_live_stream_gets_maybe_live_message(youtube_config
             "statistics": {},
         }]}),
     )
-    with pytest.raises(HTTPException) as error:
-        await tasks.create_task(creation.request, db=None)
-    assert error.value.status_code == 422
-    assert_maybe_live_message(error.value.detail, "YouTube")
-    assert_nothing_charged(creation)
+    await tasks.create_task(creation.request, db=None)
+    assert creation.service.create_task_with_source.await_args.kwargs["source_duration_seconds"] == 120
+    assert tasks._save_task_source_metadata.await_args.args[1]["live_capture"] == {"broadcast_id": "abcdefghijk"}
+    creation.queue.enqueue_processing_job.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -391,14 +385,15 @@ async def test_stream_plan_cap_still_applies(monkeypatch, creation):
 
 
 @pytest.mark.asyncio
-async def test_twitch_channel_link_is_rejected_before_any_metadata_call(monkeypatch, creation):
+async def test_offline_twitch_channel_is_rejected_before_charging(monkeypatch, creation):
     creation.body["source"]["url"] = "https://www.twitch.tv/somechannel"
-    fetch = Mock()
-    monkeypatch.setattr(tasks, "fetch_stream_info", fetch)
+    monkeypatch.setattr(tasks, "fetch_stream_info", stream_info(
+        raises=stream_source.StreamSourceError("This Twitch channel is currently offline.")
+    ))
     with pytest.raises(HTTPException) as error:
         await tasks.create_task(creation.request, db=None)
     assert error.value.status_code == 422
-    fetch.assert_not_called()
+    assert error.value.detail["code"] == "VIDEO_UNAVAILABLE"
     assert_nothing_charged(creation)
 
 

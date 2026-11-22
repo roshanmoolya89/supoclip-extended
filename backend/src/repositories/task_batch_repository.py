@@ -114,12 +114,14 @@ async def save_batch_highlights(db, batch_id: str, patch: dict):
     await db.commit()
 
 
-async def defer_gemini_analysis(db, batch_id: str, task_id: str) -> bool:
+async def defer_batch_analysis(db, batch_id: str, task_id: str) -> bool:
     """Release the current job and let the existing outbox dispatch the next poll."""
     waiting = await db.execute(text("""
         UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object(
-            'gemini_batch_poll_at', now() + interval '60 seconds')
-        WHERE id = :batch AND cancelled_at IS NULL AND highlight_plan->>'gemini_batch' IS NOT NULL
+            'ai_batch_poll_at', now() + interval '60 seconds',
+            'gemini_batch_poll_at', NULL)
+        WHERE id = :batch AND cancelled_at IS NULL
+          AND (highlight_plan->>'ai_batch' IS NOT NULL OR highlight_plan->>'gemini_batch' IS NOT NULL)
         RETURNING id
     """), {"batch": batch_id})
     if waiting.scalar_one_or_none() is None:
@@ -189,7 +191,8 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
         SELECT b.id, b.mode, b.source_title, b.source_duration_seconds, b.selection,
                b.total_parts, b.cancelled_at, b.created_at,
                (b.highlight_plan IS NOT NULL AND NOT (b.highlight_plan ? 'segments')) AS is_planning,
-               (b.highlight_plan->>'gemini_batch' IS NOT NULL) AS waiting_for_gemini,
+               ((b.highlight_plan->>'ai_batch' IS NOT NULL)
+                OR (b.highlight_plan->>'gemini_batch' IS NOT NULL)) AS waiting_for_batch,
                t.id AS task_id, t.part_index, t.part_start_seconds, t.part_end_seconds,
                t.status, t.progress, t.progress_message,
                (SELECT COUNT(*) FROM generated_clips c WHERE c.task_id = t.id) AS clips_count,
@@ -229,11 +232,14 @@ async def get_batch(db, user_id: str, batch_id: str) -> dict | None:
         status = "queued"
     else:
         status = "processing"
+    waiting_for_batch = bool(header["waiting_for_batch"]) and status in {"queued", "processing"}
     return {
         **{key: header[key] for key in ("mode", "source_title", "source_duration_seconds", "total_parts", "created_at")},
         "batch_id": batch_id, "task_id": next((p["task_id"] for p in parts if p["task_id"]), None),
         "parts": parts, "status": status, "is_planning": bool(header["is_planning"]) and status in {"queued", "processing"},
-        "waiting_for_gemini": bool(header["waiting_for_gemini"]) and status in {"queued", "processing"},
+        "waiting_for_batch": waiting_for_batch,
+        # Kept for clients that predate the provider-neutral batch state.
+        "waiting_for_gemini": waiting_for_batch,
         "progress": weighted_progress // sum(part.duration for part in planned),
     }
 
@@ -270,8 +276,11 @@ async def dispatch_batch_parts(db, queue=JobQueue, *, batch_id=None, limit=40) -
             FROM tasks t JOIN task_batches b ON b.id = t.batch_id JOIN sources s ON s.id = t.source_id
             WHERE t.status = 'queued' AND t.part_dispatched_at IS NULL AND b.cancelled_at IS NULL
               AND COALESCE(CAST(t.source_metadata->>'youtube_retry_at' AS timestamptz), now()) <= now()
-              AND (b.highlight_plan->>'gemini_batch' IS NULL OR
-                   COALESCE(CAST(b.highlight_plan->>'gemini_batch_poll_at' AS timestamptz), now()) <= now())
+              AND ((b.highlight_plan->>'ai_batch' IS NULL AND b.highlight_plan->>'gemini_batch' IS NULL)
+                   OR COALESCE(LEAST(
+                        CAST(b.highlight_plan->>'ai_batch_poll_at' AS timestamptz),
+                        CAST(b.highlight_plan->>'gemini_batch_poll_at' AS timestamptz)
+                      ), now()) <= now())
               AND (b.highlight_plan IS NULL OR b.highlight_plan ? 'segments' OR t.part_index = (
                   SELECT min(sibling.part_index) FROM tasks sibling WHERE sibling.batch_id = b.id
               ))

@@ -709,6 +709,54 @@ async def test_a_broad_topic_is_shown_as_a_name_not_a_lowercase_query(monkeypatc
     assert plan["topic"]["canonical"] == "pricing"
 
 
+@pytest.mark.asyncio
+async def test_topic_extraction_checkpoints_windows_and_keeps_rerank_sequential(monkeypatch):
+    from workflow_planner_fakes import MemoryCache
+
+    # Build a long-enough transcript with two separate extraction windows.
+    texts = {20: "Pricing strategy mattered most.", 280: "Pricing also shaped retention."}
+    data = story_data(300, texts=texts)
+    outline = make_outline(chapters=[chapter(150), chapter(300)], key_topics=["pricing"])
+    cache = MemoryCache()
+    seen_prompts = []
+    fail_second = True
+    moments = [_moment(18, 25, evidence=20), _moment(278, 285, evidence=280)]
+
+    def extract(prompt):
+        seen_prompts.append(prompt)
+        if "#280 " in prompt and fail_second:
+            return RuntimeError("window failed")
+        return TopicExtraction(
+            window_notes="",
+            moments=[m for m in moments if f"\n#{m.evidence_unit} " in "\n" + prompt],
+        )
+
+    locate = _locate(keywords=["pricing"], chapters=[(1, 3), (2, 3)])
+    ranking = _ranking([0, 1], [90, 85])
+
+    ScriptedModel({"TopicLocate": [locate], "TopicExtraction": extract, "TopicRanking": [ranking]}).install(monkeypatch)
+    pi_first = plan_input(plan_context("topic", data, topic="pricing", cache=cache), outline)
+    with pytest.raises(WorkflowError) as err:
+        await plan_topic(pi_first)
+    assert err.value.code == "analysis_incomplete"
+    first_window_calls = sum("#20 " in p for p in seen_prompts)
+    assert first_window_calls == 1
+
+    fail_second = False
+    model = ScriptedModel({
+        "TopicLocate": [locate],
+        "TopicExtraction": extract,
+        "TopicFinish": lambda prompt: _finish(),
+        "TopicRanking": [ranking],
+    }).install(monkeypatch)
+    pi_retry = plan_input(plan_context("topic", data, topic="pricing", cache=cache), outline)
+    segments, _ = await plan_topic(pi_retry)
+    assert len(segments) == 2
+    # First window reused from cache; second window extracted; dependent finish & rerank ran sequentially after extraction.
+    assert sum("#20 " in p for p in seen_prompts) == 1
+    assert model.schemas() == ["TopicLocate", "TopicExtraction", "TopicFinish", "TopicRanking"]
+
+
 def test_a_topic_cannot_close_its_tag_or_reach_the_system_prompt():
     from src.workflows.prompts import topic_block, topic_locate_system
 

@@ -1,7 +1,8 @@
 # Handoff: merge upstream `origin/main` into local `main` (2026-11-21)
 
-**Status:** In review. All 40 conflict resolutions are staged. The merge is open and the commit requires explicit approval.
-**Rollback:** `git merge --abort`. A backup branch, `backup/pre-merge-2026-11-21`, points at local `main` from before the merge (`4b3badd`).
+**Status** — Completed and archived on 2026-11-22. Git history contains the merge commit with both intended parents.
+
+The pre-merge backup remains the historical comparison point. The merge is closed.
 
 ## Goal and rules from the user
 
@@ -79,10 +80,9 @@ The main overlaps, and how each was resolved:
 - **Local Docker recovery (2026-11-22):** The development image included generated Next.js and Playwright output, and first-load compilation stalled at over 300% container CPU. Excluding those files reduced the build context to 57 MB. The rebuilt frontend served the home page and Social accounts settings on port 3107. The local frontend has a 1.5 CPU limit, the workers run native ARM64 images, and the health checks read the Redis heartbeat directly. The video, AI, and cron heartbeats passed, and the probe returned failure for a missing heartbeat.
 - **Cleanup:** Removed both comparison worktrees after verifying their only untracked files were links to the test environment. Pruned the stale worktree entry and removed the disposable services.
 
-## Next steps
+## Follow-up
 
-1. Commit the merge after the user's explicit approval. Confirm `.env` remains ignored.
-2. Rebuild and start the existing local Compose project. Verify its worker health and sign in to YouTube after the Google OAuth client accepts the localhost callback.
+Live YouTube OAuth verification remains a separate backlog item. Verify the local sign-in flow after the OAuth callback is registered. The local application and worker smoke checks are recorded above.
 
 ## Known trade-offs to raise with the user
 

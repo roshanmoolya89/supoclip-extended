@@ -1,9 +1,11 @@
 {
   "sourceParts": {
     "waitingForGemini": "Menunggu analisis Gemini…",
+    "waitingForBatch": "Menunggu analisis AI batch…",
     "planningHighlights": "Mencari momen terbaik di seluruh rekaman…",
     "checkingDuration": "Memeriksa durasi video…",
     "verifiedDuration": "Durasi video {duration}",
+    "liveCapture": "Siaran langsung · Merekam dua menit saat pemrosesan dimulai",
     "estimatedDuration": "Perkiraan durasi {duration}",
     "checkFailed": "Durasi video ini tidak dapat diperiksa.",
     "retryCheck": "Periksa lagi",
@@ -70,7 +72,7 @@
   "readyToUpload": "{size} · siap diunggah",
   "removeFile": "Hapus file",
   "youtubeUrl": "URL YouTube, Twitch, atau Kick",
-  "urlPlaceholder": "Tempel tautan VOD/clip YouTube, Twitch, atau Kick",
+  "urlPlaceholder": "Tempel tautan video YouTube, Twitch, atau Kick",
   "uploadFile": "Unggah file video",
   "upload": "Unggah",
   "defaultTemplate": "Bawaan",

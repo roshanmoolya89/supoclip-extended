@@ -274,6 +274,45 @@ async def test_a_window_that_fails_twice_fails_the_outline(monkeypatch):
     assert "couldn't read the whole video" in error.value.message
 
 
+@pytest.mark.asyncio
+async def test_long_outline_reuses_checkpointed_windows_on_retry(monkeypatch):
+    _limit(monkeypatch, configured=10)
+    data = story_data(500)
+    index = build_units(data, "")
+    windows = plan_windows(index, max_words=outline_module.WINDOW_MAX_WORDS)
+    assert len(windows) == 2
+    cache = MemoryCache()
+    seen_firsts = []
+    fail_second = True
+
+    def map_answer(prompt):
+        first = int(prompt.split("\n")[1].split(" ")[0][1:])
+        seen_firsts.append(first)
+        if first == windows[1][0] and fail_second:
+            return RuntimeError("second window failed")
+        low, high = next(window for window in windows if window[0] == first)
+        return _window(low, high)
+
+    reduce = OutlineReduce(
+        analysis="", format="podcast", language="en", one_line="One", central_question="Q?", throughline="T",
+        key_topics=["sleep"], chapter_importance=[1, 5, 2, 3], main_point_order=[1, 2],
+        story_arcs=[], payoffs=[],
+    )
+    ScriptedModel({"OutlineWindow": map_answer, "OutlineReduce": [reduce]}).install(monkeypatch)
+    with pytest.raises(WorkflowError) as error:
+        await get_outline(plan_context("series", data, cache=cache), index, "English", PlanStats())
+    assert error.value.code == "analysis_incomplete"
+    assert seen_firsts.count(windows[0][0]) == 1
+
+    fail_second = False
+    model = ScriptedModel({"OutlineWindow": map_answer, "OutlineReduce": [reduce]}).install(monkeypatch)
+    result = await get_outline(plan_context("series", data, cache=cache), index, "English", PlanStats())
+    assert result.mode == "long"
+    # Only the previously failed second window ran; the reduce still ran sequentially after it.
+    assert model.schemas() == ["OutlineWindow", "OutlineReduce"]
+    assert seen_firsts.count(windows[0][0]) == 1
+
+
 def test_reduce_falls_back_to_importance_order_without_a_point_order():
     index = build_units(story_data(20), "")
     points = [point(2, 3, importance=2, statement="minor"), point(5, 6, importance=5, statement="major")]

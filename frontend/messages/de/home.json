@@ -1,9 +1,11 @@
 {
   "sourceParts": {
     "waitingForGemini": "Warten auf die Gemini-Analyse…",
+    "waitingForBatch": "Warten auf die KI-Batchanalyse…",
     "planningHighlights": "Highlights in der gesamten Aufnahme werden gesucht…",
     "checkingDuration": "Videodauer wird geprüft…",
     "verifiedDuration": "Videodauer {duration}",
+    "liveCapture": "Livestream · Zeichnet beim Start der Verarbeitung zwei Minuten auf",
     "estimatedDuration": "Geschätzte Dauer {duration}",
     "checkFailed": "Die Dauer dieses Videos konnte nicht ermittelt werden.",
     "retryCheck": "Erneut prüfen",
@@ -70,7 +72,7 @@
   "readyToUpload": "{size} · bereit zum Hochladen",
   "removeFile": "Datei entfernen",
   "youtubeUrl": "YouTube-URL",
-  "urlPlaceholder": "Füg einen YouTube-Link ein oder zieh eine Videodatei hierher",
+  "urlPlaceholder": "Füg einen YouTube-, Twitch- oder Kick-Videolink ein",
   "uploadFile": "Eine Videodatei hochladen",
   "upload": "Hochladen",
   "defaultTemplate": "Standard",

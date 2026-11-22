@@ -123,7 +123,7 @@ export const creatorGuides: CreatorGuide[] = [
     sections: [
       {
         id: "import", heading: "1. Import a finished broadcast",
-        paragraphs: ["Wait for the stream to finish and use a Twitch VOD or clip link, or upload your own recording. SupoClip accepts those sources; it does not clip an ongoing live stream. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
+        paragraphs: ["To capture an ongoing Twitch broadcast, paste the live channel link. SupoClip records two minutes when processing starts. For a specific moment from an earlier part of the broadcast, use the VOD or upload your own recording. Retain an original copy of recordings you plan to reuse.", "If a VOD is unavailable, restricted, or cannot be downloaded, use a local recording you have permission to edit. Start with a manageable recording rather than sending your entire archive in one attempt. Check the upload and duration limits shown by the app for your deployment."],
       },
       {
         id: "moments", heading: "2. Separate spoken highlights from silent action",

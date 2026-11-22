@@ -6,21 +6,20 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 ## Priority Order
 
+Resume from the first open item under **In Progress**, then take **Next Up** in order. See the [current session](CURRENT_SESSION.md#current-execution-order) for the immediate action.
+
 ### In Progress
-- **YouTube rate limit recovery** — [active plan](active/youtube-rate-limit-retry.md). Preserve batch highlights and defer direct downloads after YouTube throttles the worker.
-- **Provider-aware AI validation and batching** — [active plan](active/provider-aware-ai-batches.md). Phase 1 response validation is implemented. Next, add model capability checks and the provider-aware batch job lifecycle.
+- **Live YouTube and Twitch capture** — [active plan](active/live-stream-capture.md) and [execution contract](active/live-stream-capture-execution.md). Phase 1 (1A baseline, 1B dynamic transport fixtures, diagnostics, and 1D operating results recorded in [Phase 1 Results](active/live-stream-capture-phase1-results.md)) is complete. Advancing to Phase 2A (additive schema, capability gates, and repository).
+- **Provider-aware AI validation and batching** — [active plan](active/provider-aware-ai-batches.md). Phases 1–4 implementation and hermetic unit/PostgreSQL verification are complete for all five adapters, independent outline/topic fan-out, and interactive call budgets. Bounded live provider canaries remain explicitly deferred and opt-in-only until hosted credentials / local Ollama are configured.
 
 ### Next Up (High Priority)
 - **Long-recording verification** — [long video plan](active/long-video-range-and-splitting.md). Verify a full-length render and the shared-storage fallback with a suitable test source and storage configuration.
 
-### In Review
-- **Upstream merge** — [active plan](active/merge-upstream-2026-11-21.md). Obtain approval for the staged merge commit, then rebuild the local Compose project and verify YouTube OAuth.
-- **Long video range selection and automatic splitting** — [active plan](active/long-video-range-and-splitting.md). Complete the full-length render and shared object-storage verification before archiving.
-
 ---
 
 ### 3. Backlog (Future & Planned)
-- **Natural-break planner** — [deferred proposal](active/source-preflight-and-smart-splits.md). The inline duration check and part estimates are implemented. The existing highlight extractor already analyzes overlapping transcript windows.
+- **Local YouTube OAuth verification** — Verify sign-in once the local callback is registered. See the [archived upstream merge](archive/merge-upstream-2026-11-21.md#follow-up).
+- **Natural-break planner** — [deferred proposal](active/source-preflight-and-smart-splits.md). Optional natural-break planning remains deferred. See the [archived source preflight milestone](archive/source-preflight.md) for the shipped duration check and estimates.
 - **Instagram OAuth setup and live publishing validation** — [parked plan](active/instagram-oauth-setup.md). The test account was disabled. Resume when an eligible Instagram account is available.
 
 ---
@@ -29,6 +28,9 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
+| 2026-11-22 | Live clipping Phase 1: Investigation & diagnostics | [Active plan](active/live-stream-capture.md) | Established yt-dlp/FFmpeg baseline, diagnosed Twitch failure, implemented continuous stderr drain, sanitized diagnostics, SSRF egress validation, bounded resolver, and media normalization. [Phase 1 Results](active/live-stream-capture-phase1-results.md) |
+| 2026-11-22 | YouTube rate-limit recovery | [Archived plan](archive/youtube-rate-limit-retry.md) | Verified shared cooldown and deferred retries. The retried local batch reached completion with its saved highlight plan. |
+| 2026-11-22 | Upstream merge | [Archived plan](archive/merge-upstream-2026-11-21.md) | Git history confirms the merge. Local YouTube OAuth verification is a separate follow-up. |
 | 2026-11-22 | Batch part clip counts | [Archived plan](archive/batch-part-clip-counts.md) | The batch page shows how many clips each part produced, including zero for finished parts. |
 | 2026-11-22 | Published clip badges | [Archived plan](archive/published-clip-badges.md) | Generated clip cards show Published when a connected account finishes posting the clip. |
 | 2026-11-22 | Regenerate a source part | [Archived plan](archive/regenerate-source-part.md) | Starts a fresh generation for the selected range and preserves the previous clips. |
@@ -39,6 +41,7 @@ This backlog maintains task priority and ordering for SupoClip. Work items move 
 | 2026-11-21 | Shared transcript for long YouTube batches | [Archived phases](archive/shared-youtube-transcript.md) | Enabled locally after verifying durable transcription and analysis, cross-boundary clip ownership, and cancellation. |
 | 2026-11-21 | Audio-first YouTube source parts | [Archived plan](archive/youtube-part-audio-first.md) | Verified audio first and selected video on a real long YouTube source, plus caption timing and reuse on retry. |
 | 2026-11-21 | Direct YouTube source parts | [Archived plan](archive/direct-youtube-source-parts.md) | Local preflight offers range and split choices without a proxy. Verified direct worker downloads at hour four and at the end of a long source. |
+| 2026-11-19 | Early source validation | [Archived plan](archive/source-preflight.md) | Verified duration, estimated split counts, retry feedback, and upload preflight in the composer. |
 | 2026-11-18 | Campaign Opt-out Semantics | [`plans/archive/campaign-opt-out-semantics.md`](archive/campaign-opt-out-semantics.md) | Fixed handling for `campaign_id: null` in task creation, resolving explicit opt-outs to None rather than falling back to account default campaigns, removed default campaign auto-mutation in social content generation, and prevented unattached export fallback. |
 | 2026-11-18 | Editor Font Expansion | [`plans/archive/editor-font-expansion.md`](archive/editor-font-expansion.md) | Added `Montserrat-Variable-wght` to `CaptionStyle.font` Literal and `FONTS`, enabling clips generated with `misfitz_campaign` to retain their fonts in editor state, render output, and canvas preview, and added Montserrat to the editor inspector dropdown. |
 | 2026-11-17 | Multi-Account Campaign Scheduling & Conflict Prevention | [`plans/archive/multi-account-campaign-scheduling.md`](archive/multi-account-campaign-scheduling.md) | Staggered multi-account scheduling (per-account or global sequence), conflict detection within configurable buffer window, automatic slot collision resolution, API endpoint GET /social/schedule/check-conflicts, and frontend MatrixReviewDialog & ClipPublisher controls with complete 6-locale i18n support. |

@@ -22,10 +22,11 @@ from time import perf_counter
 
 from arq.constants import job_key_prefix, in_progress_key_prefix, expires_extra_ms
 from ..analytics import capture_event, elapsed_seconds, source_kind
+from ..ai_batch import has_pending_batch
 from ..broll import BRollSession
 from ..workers.job_queue import JobQueue
 from ..repositories.task_repository import TaskRepository
-from ..repositories.task_batch_repository import defer_gemini_analysis, defer_youtube_part, get_batch_source
+from ..repositories.task_batch_repository import defer_batch_analysis, defer_youtube_part, get_batch_source
 from ..repositories.task_idempotency_repository import TaskIdempotencyReplay
 from ..repositories.minute_usage_repository import charged_duration
 from ..repositories.source_repository import SourceRepository
@@ -52,9 +53,10 @@ from .task_completion_email_service import (
     TaskCompletionEmailService,
     TaskCompletionRecipient,
 )
+from ..ai_batch import BatchError, BatchPending
 from ..ai_output import ModelOutputError
 from ..config import Config, get_config
-from ..gemini_batch import GeminiBatchError, GeminiBatchPending, WAITING_MESSAGE
+
 from ..youtube_utils import cleanup_downloaded_files, extract_video_id
 from ..youtube_proxy import ByteBudget, YouTubeGeoRestrictedError, is_age_restricted_error
 from ..youtube_rate_limit import (
@@ -71,6 +73,7 @@ from ..workflows.boundaries import cleanup_key
 from ..workflows.contracts import OUTLINE_VERSION, WorkflowSpec, workflow_spec_from_task
 from ..workflows.errors import WorkflowError
 from ..media_storage import MediaStorage, media_work
+from ..live_stream import LiveCaptureError, live_upload_url, materialize_live_upload
 from ..utils.async_helpers import run_in_thread
 from ..repositories.media_repository import queue_delete, guard_source_creation
 from ..stream_source import cleanup_stream_path, cleanup_stream_task, seed_stream_resolution
@@ -79,6 +82,7 @@ from ..edit_fx.settings import read_edit_style
 
 logger = logging.getLogger(__name__)
 PROCESSING_CACHE_VERSION = "20260319_grounded_segments_v1"
+BATCH_WAITING_MESSAGE = "Waiting for AI batch analysis..."
 MAX_YOUTUBE_AUTOMATIC_RETRIES = 2
 # What one rendered output is called in progress messages ("Creating part 2/5...").
 OUTPUT_NOUNS = {"series": "part", "recap": "recap", "trailer": "trailer"}
@@ -626,6 +630,33 @@ class TaskService(ClipEditingMixin):
             # Reduced-resolution plans download at their output quality and get
             # a final downscale; 1080p plans keep the renderer's output.
             download_quality, output_short_side = reduced_media_limits(billing)
+            if live_capture := task_source_metadata.get("live_capture"):
+                # A restarted worker may still have the original broadcast URL in its job arguments.
+                url = task_row.get("source_url") or url
+                source_type = task_row.get("source_type") or source_type
+                if source_type != "video_url":
+                    message = "Recording two minutes from the live stream..."
+                    started = await self.task_repo.update_task_status(
+                        self.db, task_id, "processing", progress=0,
+                        progress_message=message, expected_statuses=["queued", "processing"],
+                    )
+                    if started is False:
+                        raise TaskCancelled()
+                    if progress_callback:
+                        await progress_callback(0, message, "processing")
+                    recording = await materialize_live_upload(
+                        url, source_type, live_capture["broadcast_id"], task_row["user_id"], task_id,
+                        max_height=output_short_side, should_cancel=should_cancel,
+                    )
+                    await check_cancelled()
+                    async with self._processing_transaction(task_id):
+                        await self.source_repo.save_captured_source(self.db, task_row["source_id"], recording)
+                        await self.task_repo.save_source_metadata(self.db, task_id, {
+                            "url": recording,
+                            "source_type": "video_url",
+                            "live_capture": {**live_capture, "url": url, "platform": source_type},
+                        })
+                    url, source_type = recording, "video_url"
             source_range = SourceRange.from_metadata(
                 await self.task_repo.load_source_metadata(self.db, task_id)
             )
@@ -698,10 +729,10 @@ class TaskService(ClipEditingMixin):
             )
 
             # Update status to processing
-            polling_gemini = shared_highlights and bool(batch["highlight_plan"].get("gemini_batch"))
+            polling_batch = shared_highlights and has_pending_batch(batch["highlight_plan"])
             started = await self.task_repo.update_task_status(
-                self.db, task_id, "processing", progress=50 if polling_gemini else 0,
-                progress_message=WAITING_MESSAGE if polling_gemini else "Starting...",
+                self.db, task_id, "processing", progress=50 if polling_batch else 0,
+                progress_message=BATCH_WAITING_MESSAGE if polling_batch else "Starting...",
                 expected_statuses=["queued", "processing"],
             )
             if started is False:
@@ -1208,12 +1239,12 @@ class TaskService(ClipEditingMixin):
                 "key_topics": result.get("key_topics"),
             }
 
-        except GeminiBatchPending:
-            if not await defer_gemini_analysis(self.db, batch["id"], task_id):
+        except BatchPending:
+            if not await defer_batch_analysis(self.db, batch["id"], task_id):
                 raise TaskCancelled() from None
             if progress_callback:
                 try:
-                    await progress_callback(50, WAITING_MESSAGE, "queued")
+                    await progress_callback(50, BATCH_WAITING_MESSAGE, "queued")
                 except Exception:
                     logger.warning("Could not publish waiting progress for task %s", task_id)
             return {"task_id": task_id, "analysis_pending": True}
@@ -1286,7 +1317,7 @@ class TaskService(ClipEditingMixin):
             message = str(e).lower()
             if is_workflow_error:
                 error_code = e.code
-            elif isinstance(e, (GeminiBatchError, ModelOutputError)):
+            elif isinstance(e, (BatchError, ModelOutputError)):
                 error_code = "analysis_error"
             elif isinstance(e, YouTubeGeoRestrictedError):
                 error_code = "youtube_geo_restricted"
@@ -1296,7 +1327,7 @@ class TaskService(ClipEditingMixin):
                 error_code = "youtube_sign_in_required"
             elif is_age_restricted_error(e):
                 error_code = "youtube_age_restricted"
-            elif "download" in message or "youtube" in message:
+            elif isinstance(e, LiveCaptureError) or "download" in message or "youtube" in message:
                 error_code = "download_error"
             elif "analysis" in message:
                 error_code = "analysis_error"
@@ -1537,6 +1568,10 @@ class TaskService(ClipEditingMixin):
         """Delete a task and all its associated clips."""
         task = await self.task_repo.get_task_by_id(self.db, task_id)
         source_url = task.get("source_url") if task else None
+        if source_url and not source_url.startswith("upload://"):
+            metadata = await self.task_repo.load_source_metadata(self.db, task_id) or {}
+            if metadata.get("live_capture"):
+                source_url = live_upload_url(MediaStorage(), task["user_id"], task_id)
         if source_url and source_url.startswith("upload://"):
             if source_url.startswith("upload://s3/"):
                 path = MediaStorage().source_reference(source_url)

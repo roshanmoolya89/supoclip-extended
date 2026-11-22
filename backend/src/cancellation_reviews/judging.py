@@ -17,12 +17,14 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..ai_output import OutputFailure, completion_failure
 from ..config import get_config
+from ..model_capabilities import interactive_budget_for_model
 from .evidence import ClipEvidence
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 REQUEST_TIMEOUT_SECONDS = 120
+JUDGING_MAX_OUTPUT_TOKENS = 8000
 TRANSCRIPT_CHARS = 3000
 
 
@@ -83,11 +85,18 @@ def model_name() -> str:
 async def _parse(system: str, content: list[dict[str, Any]], output_format: type[BaseModel]) -> BaseModel:
     import anthropic
 
+    model = model_name()
+    budget = interactive_budget_for_model(
+        model,
+        workload_output_tokens=JUDGING_MAX_OUTPUT_TOKENS,
+        timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+        default_provider="anthropic",
+    )
     client = _client()
     try:
         response = await client.beta.messages.parse(
-            model=model_name(),
-            max_tokens=8000,
+            model=model,
+            max_tokens=budget.output_tokens,
             system=system,
             messages=[{"role": "user", "content": content}],
             output_format=output_format,

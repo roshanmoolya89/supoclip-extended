@@ -197,6 +197,7 @@ def twitch_item(**overrides):
 # ---------------------------------------------------------------- URL rules
 
 @pytest.mark.parametrize(("url", "expected"), [
+    ("https://www.twitch.tv/Creator", ("twitch", "live", "creator")),
     (TWITCH_VOD, ("twitch", "vod", "123456")),
     (TWITCH_CLIP, ("twitch", "clip", "PlaceholderClip-abc")),
     ("https://www.twitch.tv/creator/clip/PlaceholderClip-abc", ("twitch", "clip", "PlaceholderClip-abc")),
@@ -209,10 +210,9 @@ def test_detect_stream_source(url, expected):
     assert subject.detect_stream_source(url) == expected
 
 
-@pytest.mark.parametrize("url", ["https://twitch.tv/creator", "https://kick.com/creator"])
-def test_live_channel_urls_are_rejected_as_live(url):
+def test_kick_live_channel_is_rejected():
     with pytest.raises(ValueError, match="Live streams aren't supported"):
-        subject.detect_stream_source(url)
+        subject.detect_stream_source("https://kick.com/creator")
 
 
 @pytest.mark.parametrize(("url", "message"), [

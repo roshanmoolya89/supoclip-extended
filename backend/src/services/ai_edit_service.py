@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..ai_output import OutputFailure, completion_failure, validate_json_output
 from ..config import get_config
 from ..editor_document import EditDocument, TIME_EPSILON
+from ..model_capabilities import interactive_budget_for_model
 from .ai_edit_allowance_service import refund_ai_edit_usage
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 AI_EDIT_MODEL = "claude-sonnet-5-5"
 AI_EDIT_QUEUE = "supoclip_ai"
 AI_EDIT_TIMEOUT_SECONDS = 120
+AI_EDIT_MAX_OUTPUT_TOKENS = 16000
+AI_EDIT_LOCAL_MAX_OUTPUT_TOKENS = 2048
 AI_EDIT_RESULT_TTL_SECONDS = 3600
 MAX_INSTRUCTION_CHARS = 1000
 FONTS = (
@@ -1054,14 +1057,20 @@ async def _plan_edit_ollama(context: str, model: str, fx_allowed: bool = False) 
     # Ollama's format constrains the output grammar, but does not teach the
     # model the operation catalogue. Supply the same schema in the prompt.
     local_system += "\n\nJSON output schema:\n" + json.dumps(output.model_json_schema(), separators=(",", ":"))
+    budget = interactive_budget_for_model(
+        model,
+        workload_output_tokens=AI_EDIT_LOCAL_MAX_OUTPUT_TOKENS,
+        timeout_seconds=AI_EDIT_TIMEOUT_SECONDS,
+        default_provider="ollama",
+    )
     try:
-        async with httpx.AsyncClient(timeout=AI_EDIT_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=budget.timeout_seconds) as client:
             response = await client.post(f"{base}/api/chat", headers=headers, json={
                 "model": model,
                 "stream": False,
                 "think": False,
                 "format": output.model_json_schema(),
-                "options": {"temperature": 0, "num_predict": 2048, "num_ctx": 8192},
+                "options": {"temperature": 0, "num_predict": budget.output_tokens, "num_ctx": 8192},
                 "messages": [{"role": "system", "content": local_system}, {"role": "user", "content": context}],
             })
         response.raise_for_status()
@@ -1100,13 +1109,19 @@ async def plan_edit(context: str, fx_allowed: bool = False) -> EditPlan:
     config = get_config()
     if not config.anthropic_api_key:
         raise AIEditError("AI editing isn't set up on this server.")
+    budget = interactive_budget_for_model(
+        model,
+        workload_output_tokens=AI_EDIT_MAX_OUTPUT_TOKENS,
+        timeout_seconds=AI_EDIT_TIMEOUT_SECONDS,
+        default_provider="anthropic",
+    )
     client = anthropic.AsyncAnthropic(
-        api_key=config.anthropic_api_key, timeout=AI_EDIT_TIMEOUT_SECONDS, max_retries=2
+        api_key=config.anthropic_api_key, timeout=budget.timeout_seconds, max_retries=2
     )
     try:
         response = await client.beta.messages.parse(
             model=model,
-            max_tokens=16000,
+            max_tokens=budget.output_tokens,
             system=SYSTEM_PROMPT_FX if fx_allowed else SYSTEM_PROMPT,
             messages=[{"role": "user", "content": context}],
             output_format=EditPlanFx if fx_allowed else EditPlan,

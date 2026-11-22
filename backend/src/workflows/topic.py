@@ -10,6 +10,7 @@ qualifying moment means ``topic_not_found`` with suggestions, and a refund.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import unicodedata
@@ -31,7 +32,7 @@ from .language import (
     unresolved_reference,
 )
 from .series import PART_JUNCTION_FADE, _is_backchannel, clean_skip, trim_backchannel_tail
-from .llm import build_agent, gather_all, is_cancellation, run, run_retrying
+from .llm import build_agent, is_cancellation, model_name, run, run_independent_fanout, run_retrying
 from .outline import chapter_ranges
 from .planning import PlanInput, base_plan, planned_segment
 from .prompts import (
@@ -810,18 +811,33 @@ async def _extract(
     pi: PlanInput, locate: TopicLocate, windows: list[list[int]], budget: Budget
 ) -> list[tuple[list[int], TopicExtraction]]:
     agent = build_agent(TopicExtraction, topic_extract_system(pi.language_name, locate, budget), structural=False)
-    semaphore = asyncio.Semaphore(EXTRACT_CONCURRENCY)
+    bulk_model = model_name(structural=False)
+    scope = (
+        f"{pi.ctx.spec.topic_key}|{pi.index.fingerprint}|{pi.instructions}|"
+        f"{pi.language_name}|{budget.min}-{budget.max}|{bulk_model}|{locate.model_dump_json()}"
+    )
+    cache_prefix = f"{pi.ctx.outline_cache_key}:topic:{hashlib.sha256(scope.encode('utf-8')).hexdigest()[:16]}"
 
-    async def extract(window: list[int]) -> tuple[list[int], TopicExtraction]:
-        prompt = with_instructions(transcript_block(pi.index.listing(window)), pi.instructions)
-        async with semaphore:
+    def make_extract(window: list[int]):
+        async def produce() -> TopicExtraction:
+            prompt = with_instructions(transcript_block(pi.index.listing(window)), pi.instructions)
             result = await run_retrying(
                 lambda: run(agent, prompt, stats=pi.stats, stage="topic_extract"), label="topic window"
             )
-        return window, result.output
+            return result.output
+
+        return produce
 
     try:
-        return await gather_all([extract(window) for window in windows])
+        outputs = await run_independent_fanout(
+            [(f"{window[0]}-{window[-1]}", make_extract(window)) for window in windows],
+            output_type=TopicExtraction,
+            concurrency=EXTRACT_CONCURRENCY,
+            model=bulk_model,
+            cache=pi.ctx.plan_cache,
+            cache_prefix=cache_prefix,
+        )
+        return list(zip(windows, outputs))
     except Exception as error:
         if is_cancellation(error):
             raise

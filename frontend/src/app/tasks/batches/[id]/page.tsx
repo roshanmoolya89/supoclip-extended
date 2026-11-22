@@ -33,6 +33,7 @@ type Batch = {
   progress: number;
   status: string;
   is_planning?: boolean;
+  waiting_for_batch?: boolean;
   waiting_for_gemini?: boolean;
   parts: BatchPart[];
 };
@@ -113,7 +114,7 @@ export default function SourceBatchPage() {
               {workPending && <Button variant="outline" disabled={Boolean(action)} onClick={() => void mutate("cancel")}>{t("cancelBatch")}</Button>}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-              {batch.is_planning ? <span role="status">{t(batch.waiting_for_gemini ? "waitingForGemini" : "planningHighlights")}</span> : batch.status === "partially_failed"
+              {batch.is_planning ? <span role="status">{t((batch.waiting_for_batch ?? batch.waiting_for_gemini) ? "waitingForBatch" : "planningHighlights")}</span> : batch.status === "partially_failed"
                 ? <span className="font-medium text-destructive">{t("partialFailure")}</span>
                 : <StatusBadge status={batch.status === "failed" ? "error" : batch.status} />}
               <span>{t("partCount", { count: batch.parts.length })}</span>

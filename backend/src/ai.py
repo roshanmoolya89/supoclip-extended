@@ -24,10 +24,11 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from .ai_batch import BatchError, BatchPending
 from .ai_output import ModelOutputError, run_validated_agent
 from .config import Config, get_config
-from .gemini_batch import GeminiBatchError, GeminiBatchPending
 from .clip_duration import clip_duration
+from .model_capabilities import WINDOW_OUTPUT_TOKEN_BUDGET, interactive_budget_for_model
 from .runtime_settings import apply_settings_to_process_env
 from .workflows.prompts import instructions_block
 
@@ -572,11 +573,14 @@ def _build_transcript_model(
         profile = AnthropicProvider.model_profile(provider_model_name).update(
             AnthropicModelProfile(supports_json_schema_output=True)
         )
+        budget = interactive_budget_for_model(
+            model_name, workload_output_tokens=WINDOW_OUTPUT_TOKEN_BUDGET
+        )
         return AnthropicModel(
             provider_model_name,
             provider=AnthropicProvider(api_key=runtime_config.anthropic_api_key),
             profile=profile,
-            settings={"max_tokens": 8192},
+            settings={"max_tokens": budget.output_tokens},
         )
     if provider == "openrouter":
         fallback = runtime_config.openrouter_fallback_model
@@ -587,6 +591,9 @@ def _build_transcript_model(
         profile = OpenRouterProvider.model_profile(provider_model_name).update(
             OpenAIModelProfile(supports_json_schema_output=True)
         )
+        budget = interactive_budget_for_model(
+            model_name, workload_output_tokens=WINDOW_OUTPUT_TOKEN_BUDGET
+        )
         return OpenRouterModel(
             provider_model_name,
             provider=OpenRouterProvider(api_key=runtime_config.openrouter_api_key),
@@ -595,7 +602,7 @@ def _build_transcript_model(
                 "openrouter_models": [fallback] if fallback != provider_model_name else [],
                 "openrouter_provider": {"allow_fallbacks": True, "require_parameters": True, "data_collection": "deny"},
                 "openrouter_reasoning": {"effort": "low"},
-                "max_tokens": 8192,
+                "max_tokens": budget.output_tokens,
             },
         )
     if provider != "ollama":
@@ -1962,7 +1969,7 @@ async def get_most_relevant_parts_by_transcript(
 
         return final_analysis
 
-    except (GeminiBatchError, GeminiBatchPending, ModelOutputError):
+    except (BatchError, BatchPending, ModelOutputError):
         raise
     except Exception as e:
         logger.error(f"Error in transcript analysis: {e}")

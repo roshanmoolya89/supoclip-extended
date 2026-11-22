@@ -14,6 +14,7 @@ hole would quietly drop part of the video.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -23,7 +24,15 @@ from ..config import get_config
 from .contracts import OUTLINE_VERSION, PlanContext
 from .boundaries import STRONG_BOUNDARY, nearest_strong_end
 from .errors import WorkflowError
-from .llm import PlanStats, build_agent, gather_all, is_cancellation, model_name, run, run_retrying
+from .llm import (
+    PlanStats,
+    build_agent,
+    is_cancellation,
+    model_name,
+    run,
+    run_independent_fanout,
+    run_retrying,
+)
 from .prompts import (
     chapter_spans,
     outline_reduce_system,
@@ -532,28 +541,39 @@ async def _long_outline(
     max_words = OLLAMA_WINDOW_MAX_WORDS if _is_ollama(bulk_model) else WINDOW_MAX_WORDS
     windows = plan_windows(index, max_words=max_words)
     total = len(windows)
-    semaphore = asyncio.Semaphore(WINDOW_CONCURRENCY)
-    done = 0
     await ctx.progress(52, f"Mapping the video (0/{total})...")
 
-    async def map_window(low: int, high: int) -> OutlineWindow:
-        nonlocal done
-        system = outline_window_system(
-            language_name, low, high, len(index), _window_listing_header(index, low, high)
-        )
-        agent = build_agent(OutlineWindow, system, structural=False)
-        prompt = transcript_block(index.listing(range(low, high + 1)))
-        async with semaphore:
+    model_tag = hashlib.sha256(f"{bulk_model}:{language_name}".encode("utf-8")).hexdigest()[:12]
+    cache_prefix = f"{ctx.outline_cache_key}:win:{OUTLINE_VERSION}:{index.fingerprint}:{model_tag}"
+
+    def make_window_call(low: int, high: int):
+        async def produce() -> OutlineWindow:
+            system = outline_window_system(
+                language_name, low, high, len(index), _window_listing_header(index, low, high)
+            )
+            agent = build_agent(OutlineWindow, system, structural=False)
+            prompt = transcript_block(index.listing(range(low, high + 1)))
             result = await run_retrying(
                 lambda: run(agent, prompt, timeout=OUTLINE_CALL_TIMEOUT_SECONDS, stats=stats, stage="outline_map"),
                 label=f"outline window #{low}–#{high}",
             )
-        done += 1
-        # Planners report from 54 on, so the map stays below it (progress never goes back).
-        await ctx.progress(52 + int(2 * done / total), f"Mapping the video ({done}/{total})...")
-        return normalize_window(result.output, index, low, high)
+            return normalize_window(result.output, index, low, high)
 
-    digests = await gather_all([map_window(low, high) for low, high in windows])
+        return produce
+
+    async def on_done(done: int, count: int) -> None:
+        # Planners report from 54 on, so the map stays below it (progress never goes back).
+        await ctx.progress(52 + int(2 * done / count), f"Mapping the video ({done}/{count})...")
+
+    digests = await run_independent_fanout(
+        [(f"{low}-{high}", make_window_call(low, high)) for low, high in windows],
+        output_type=OutlineWindow,
+        concurrency=WINDOW_CONCURRENCY,
+        model=bulk_model,
+        cache=ctx.plan_cache,
+        cache_prefix=cache_prefix,
+        on_item_done=on_done,
+    )
     prompt, chapters, spans, points, arcs, payoffs = _reduce_prompt(index, windows, digests)
     agent = build_agent(OutlineReduce, outline_reduce_system(language_name), structural=True)
     result = await run_retrying(

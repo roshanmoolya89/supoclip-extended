@@ -100,6 +100,14 @@ class SourceRepository:
         await db.commit()
 
     @staticmethod
+    async def save_captured_source(db: AsyncSession, source_id: str, url: str) -> None:
+        """Replace the live link with its captured recording inside the task transaction."""
+        await db.execute(
+            text("UPDATE sources SET type = 'video_url', url = :url, updated_at = NOW() WHERE id = :source_id"),
+            {"source_id": source_id, "url": url},
+        )
+
+    @staticmethod
     async def update_source_title(db: AsyncSession, source_id: str, title: str) -> None:
         """Update the title of a source."""
         await db.execute(

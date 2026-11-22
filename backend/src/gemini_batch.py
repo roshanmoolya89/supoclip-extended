@@ -6,22 +6,28 @@ from collections.abc import Iterator
 
 import httpx
 
+from .ai_batch import BatchError, BatchPending
 from .ai_output import OutputFailure, completion_failure
+from .model_capabilities import (
+    INLINE_REQUEST_BUDGET_BYTES,
+    BatchBudget,
+    ModelCapabilities,
+    capabilities_from_metadata,
+    plan_batch_budget,
+)
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/"
 WAITING_MESSAGE = "Waiting for Gemini batch analysis..."
-INLINE_LIMIT_BYTES = 1_800_000
-WINDOW_OUTPUT_TOKEN_BUDGET = 8192
-WINDOW_MAX_CLIPS = 5
+INLINE_LIMIT_BYTES = INLINE_REQUEST_BUDGET_BYTES
 MODEL_ID = re.compile(r"gemini-[A-Za-z0-9._-]+")
 JOB_NAME = re.compile(r"batches/[A-Za-z0-9_-]+")
 
 
-class GeminiBatchPending(Exception):
+class GeminiBatchPending(BatchPending):
     """The worker can release its slot and check again later."""
 
 
-class GeminiBatchError(ValueError):
+class GeminiBatchError(BatchError):
     """A safe, actionable Gemini Batch error for the task page."""
 
 
@@ -63,14 +69,15 @@ def _response_schema(schema: dict, max_clips: int) -> dict:
 
 
 def build_inline_batch(
-    prompts: dict[str, str], system: str, schema: dict, model: str, *, output_token_limit: int,
+    prompts: dict[str, str], system: str, schema: dict, model: str, *,
+    capabilities: ModelCapabilities, budget: BatchBudget | None = None,
 ) -> tuple[list[str], list[dict]]:
     """Pack windows below the inline limit and keep their original indexes."""
+    budget = budget or plan_batch_budget(capabilities)
     keys, requests = [], []
     size = 1024  # The outer request and display name.
-    max_output_tokens = min(WINDOW_OUTPUT_TOKEN_BUDGET, output_token_limit)
-    # Request fewer complete clips when the model has less room for the JSON.
-    max_clips = max(1, WINDOW_MAX_CLIPS * max_output_tokens // WINDOW_OUTPUT_TOKEN_BUDGET)
+    max_output_tokens = budget.output_tokens
+    max_clips = budget.max_clips
     system += (
         f"\n\nReturn at most {max_clips} clip candidates, even if the window asks for more. "
         "Keep the summary and score explanations brief."
@@ -83,6 +90,8 @@ def build_inline_batch(
     if model.startswith("gemini-3"):
         config["thinkingConfig"] = {"thinkingLevel": "LOW"}
     for key, prompt in prompts.items():
+        if len(requests) >= budget.max_requests:
+            break
         item = {
             "metadata": {"key": key},
             "request": {
@@ -92,7 +101,7 @@ def build_inline_batch(
             },
         }
         size += len(json.dumps(item, ensure_ascii=False).encode()) + 2
-        if size > INLINE_LIMIT_BYTES:
+        if size > budget.inline_bytes:
             break
         keys.append(key)
         requests.append(item)
@@ -173,12 +182,16 @@ class GeminiBatchClient:
             raise GeminiBatchError("Choose a Gemini Developer API model for batch analysis.")
         return f"models/{model}"
 
-    async def output_token_limit(self, model: str) -> int:
+    async def capabilities(self, model: str) -> ModelCapabilities:
         metadata = await self._request("GET", self._model_path(model))
-        limit = metadata.get("outputTokenLimit")
-        if type(limit) is not int or limit <= 0:
-            raise ValueError("Gemini model metadata is missing a valid output token limit")
-        return limit
+        return capabilities_from_metadata(
+            "google", model,
+            output_tokens=metadata.get("outputTokenLimit"),
+            context_tokens=metadata.get("inputTokenLimit"),
+        )
+
+    async def output_token_limit(self, model: str) -> int:
+        return (await self.capabilities(model)).output_tokens
 
     async def create(self, model: str, display_name: str, requests: list[dict]) -> dict:
         return await self._request("POST", f"{self._model_path(model)}:batchGenerateContent", json={

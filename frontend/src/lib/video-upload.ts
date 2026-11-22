@@ -64,17 +64,15 @@ export type SupportedVideoSource = "youtube" | "twitch" | "kick";
 const TWITCH_RESERVED_PATHS = new Set(["/videos", "/directory", "/search", "/settings"]);
 const KICK_RESERVED_PATHS = new Set(["/video", "/videos", "/categories", "/browse", "/search"]);
 export function validateVideoSourceUrl(value: string): { source?: SupportedVideoSource; error?: string } {
-  let parsed: URL; try { parsed = new URL(value.trim()); } catch { return { error: "Enter a valid YouTube, Twitch VOD/clip, or Kick VOD/clip URL." }; }
+  let parsed: URL; try { parsed = new URL(value.trim()); } catch { return { error: "Enter a valid YouTube, Twitch, or Kick VOD/clip URL." }; }
   if (!["http:", "https:"].includes(parsed.protocol)) return { error: "Enter a valid video URL." };
   const host = parsed.hostname.toLowerCase().replace(/^www\./, ""), path = parsed.pathname.replace(/\/$/, "");
   if (isYouTubeHost(host)) return youtubeVideoId(value) ? { source: "youtube" } : { error: "Enter a valid YouTube video URL." };
   if (host === "clips.twitch.tv" && /^\/[A-Za-z0-9_-]+$/.test(path)) return { source: "twitch" };
   if (["twitch.tv", "m.twitch.tv", "go.twitch.tv"].includes(host)) {
     if (/^\/videos\/\d+$/.test(path) || /^\/[A-Za-z0-9_]+\/clip\/[A-Za-z0-9_-]+$/.test(path)) return { source: "twitch" };
-    // Mirrors the backend: only a bare channel page is a live stream; listing
-    // and directory pages get the unsupported-URL message.
-    if (/^\/[A-Za-z0-9_]+$/.test(path) && !TWITCH_RESERVED_PATHS.has(path.toLowerCase())) return { error: "Live streams aren't supported. Use a Twitch VOD or clip URL instead." };
-    return { error: "Enter a valid Twitch VOD or clip URL." };
+    if (/^\/[A-Za-z0-9_]+$/.test(path) && !TWITCH_RESERVED_PATHS.has(path.toLowerCase())) return { source: "twitch" };
+    return { error: "Enter a valid Twitch live channel, VOD, or clip URL." };
   }
   if (host === "kick.com") {
     const vod = /^(?:\/[A-Za-z0-9_-]+\/videos|\/video)\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(path);
@@ -83,7 +81,7 @@ export function validateVideoSourceUrl(value: string): { source?: SupportedVideo
     if (/^\/[A-Za-z0-9_-]+$/.test(path) && !KICK_RESERVED_PATHS.has(path.toLowerCase())) return { error: "Live streams aren't supported. Use a Kick VOD or clip URL instead." };
     return { error: "Enter a valid Kick VOD or clip URL." };
   }
-  return { error: "Enter a YouTube, Twitch VOD/clip, or Kick VOD/clip URL." };
+  return { error: "Enter a YouTube, Twitch, or Kick VOD/clip URL." };
 }
 
 type DirectUploadAuthorization = {

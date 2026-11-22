@@ -235,9 +235,15 @@ The system attempts to extract the video ID on the frontend for previews and on 
 
 ### Twitch and Kick
 
-The app accepts Twitch VODs (`twitch.tv/videos/...`) and clips (`clips.twitch.tv/...` or `twitch.tv/<channel>/clip/...`), and Kick VODs (`kick.com/<channel>/videos/...` or `kick.com/video/...`) and clips (`kick.com/<channel>/clips/clip_...` or `kick.com/<channel>?clip=clip_...`). Live channel pages are rejected with a hint to use a VOD or clip instead.
+The app accepts Twitch VODs (`twitch.tv/videos/...`) and clips (`clips.twitch.tv/...` or `twitch.tv/<channel>/clip/...`), and Kick VODs (`kick.com/<channel>/videos/...` or `kick.com/video/...`) and clips (`kick.com/<channel>/clips/clip_...` or `kick.com/<channel>?clip=clip_...`).
 
 The backend tries the proxy, then a direct `yt-dlp` download, then optional Apify fallbacks. See [Twitch and Kick imports](./configuration.md#twitch-and-kick-imports) for the provider settings.
+
+### Live YouTube and Twitch
+
+Paste an active YouTube video's watch or share link, or a Twitch channel link. When the worker starts, it records two minutes from near the live edge and sends that recording through the selected clip workflow. Keep the broadcast running until capture finishes. Kick imports accept saved recordings and clips.
+
+The worker resolves the broadcast with yt-dlp and records its HLS feed with FFmpeg. Live capture can use an HTTP proxy configured in `YOUTUBE_PROXY_URL`. The saved recording is reusable for retries and edits. Multi-machine installs store the recording in the media bucket.
 
 ### File upload
 

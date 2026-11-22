@@ -16,7 +16,13 @@ from src.repositories.edit_transaction import TaskCancelled
 from src.repositories.task_batch_repository import dispatch_batch_parts, get_batch_source, read_transcript_windows, save_batch_highlights
 from src.repositories.task_checkpoint_repository import checkpoint_input_key
 from src.repositories.task_repository import TaskRepository
-from src.services import gemini_highlight_batch
+from src.services import (
+    anthropic_highlight_batch,
+    gemini_highlight_batch,
+    ollama_highlight_batch,
+    openai_highlight_batch,
+    openrouter_highlight_batch,
+)
 from src.services import shared_youtube_transcript as shared
 from src.services.task_service import TaskService
 from src.services.video_service import VideoService
@@ -305,12 +311,13 @@ async def test_retry_generation_uses_saved_windows_and_schedules_gemini_poll(
     assert submitted_keys == window_ids[1:]
     status = (await client.get(f"/tasks/batches/{batch_id}", headers=headers)).json()
     assert status["waiting_for_gemini"] is True
+    assert status["waiting_for_batch"] is True
     assert status["parts"][0]["progress"] == 50
 
     async def dispatch_poll():
         assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 0
         await db_session.execute(text("""
-            UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object('gemini_batch_poll_at', now())
+            UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object('ai_batch_poll_at', now())
             WHERE id = :id
         """), {"id": batch_id})
         await db_session.commit()
@@ -331,5 +338,205 @@ async def test_retry_generation_uses_saved_windows_and_schedules_gemini_poll(
         ("GET", "/v1beta/batches/resume-demo"),
         ("GET", "/v1beta/batches/resume-demo"),
     ]
+    assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
+    assert queue.enqueued_jobs[-1]["args"][0] == second
+
+
+@pytest.mark.parametrize(("provider", "llm_name"), [
+    ("openai", "openai:gpt-5-mini"),
+    ("anthropic", "anthropic:claude-sonnet-5-5"),
+    ("openrouter", "openrouter:anthropic/claude-sonnet-5.5"),
+    ("ollama", "ollama:qwen3.8:27b"),
+])
+async def test_retry_generation_reuses_saved_windows_for_every_provider_adapter(
+    app, client, recording, db_session, monkeypatch, provider, llm_name,
+):
+    batch, queue, user_id, headers = recording
+    batch_id = batch["batch_id"]
+    first, second = [part["task_id"] for part in batch["parts"]]
+    config = app.state.config
+    monkeypatch.setattr(config, "ai_batch_provider", provider)
+    monkeypatch.setattr(config, "youtube_gemini_batch_analysis", False)
+    monkeypatch.setattr(config, "transcription_provider", "youtube_captions")
+    monkeypatch.setattr(config, "llm", llm_name)
+    monkeypatch.setattr(config, "rerank_llm", llm_name)
+    monkeypatch.setattr(config, "openai_api_key", "test-openai-key")
+    monkeypatch.setattr(config, "anthropic_api_key", "test-anthropic-key")
+    monkeypatch.setattr(config, "openrouter_api_key", "test-openrouter-key")
+
+    payoff = ("I saved three thousand dollars by repairing the old machine. The vendor quoted a replacement, "
+              "but we traced the fault to a loose cable and fixed it before the morning shift started.")
+    transcript = (
+        "[00:01 - 00:15] Opening\n"
+        "[16:00 - 16:20] A mid-video story\n"
+        "[32:00 - 32:20] Another mid-video point\n"
+        f"[59:55 - 60:15] {payoff}"
+    )
+    window_ids = [str(i) for i, _ in enumerate(split_transcript_into_windows(transcript))]
+    assert len(window_ids) >= 4
+    input_key = checkpoint_input_key(URL, "youtube", "fast", "auto", config)
+    input_key += f":v1:{config.assembly_ai_speech_model}:{config.fast_mode_transcript_model}"
+    window_key = f"{TRANSCRIPT_ANALYSIS_CACHE_VERSION}:{input_key}:{config.llm}:{config.rerank_llm}"
+    empty = {"most_relevant_segments": [], "summary": "Demo", "key_topics": []}
+    closing = {
+        "most_relevant_segments": [{
+            "start_time": "59:55", "end_time": "60:15", "text": payoff,
+            "relevance_score": 0.9, "reasoning": "Standalone closing moment",
+        }],
+        "summary": "Demo", "key_topics": ["repair"],
+    }
+    await shared.save_transcript_window(db_session, batch_id, SourcePart(0, 3620), input_key, {"text": transcript})
+    await save_batch_highlights(db_session, batch_id, {"analysis_windows": {"0": empty}, "window_key": window_key})
+    await TaskRepository.update_task_status(db_session, first, "error")
+    monkeypatch.setattr(shared, "transcribe_with_youtube_captions", lambda *_a, **_k: pytest.fail("saved transcript should be reused"))
+    monkeypatch.setattr(shared, "materialize_shared_youtube_highlights", AsyncMock(side_effect=AssertionError("only the second part owns the clip")))
+    monkeypatch.setattr("src.ai.get_transcript_agent", lambda *_: pytest.fail("interactive analysis should not run"))
+    rerank = AsyncMock(side_effect=lambda segments, *_args, **_kwargs: segments)
+    monkeypatch.setattr("src.ai.rerank_candidates", rerank)
+
+    submitted_keys: list[str] = []
+    real_async_client = httpx.AsyncClient
+    expected_missing = window_ids[1:]
+
+    if provider == "openai":
+        files: dict[str, bytes] = {}
+
+        class FakeFiles:
+            async def create(self, **kwargs):
+                files["in"] = kwargs["file"][1]
+                return SimpleNamespace(id="file-in")
+
+            async def content(self, file_id):
+                return SimpleNamespace(content=files[file_id])
+
+        class FakeBatches:
+            async def create(self, **kwargs):
+                rows = [json.loads(line) for line in files["in"].decode().splitlines() if line]
+                submitted_keys.extend(row["custom_id"] for row in rows)
+                out_lines = []
+                for key in submitted_keys:
+                    payload = closing if key == expected_missing[-1] else empty
+                    out_lines.append(json.dumps({
+                        "custom_id": key,
+                        "response": {"status_code": 200, "body": {"status": "completed", "output_text": json.dumps(payload)}},
+                    }))
+                files["out"] = ("\n".join(out_lines) + "\n").encode()
+                return SimpleNamespace(id="batch-openai-demo")
+
+            async def retrieve(self, batch_id):
+                return SimpleNamespace(id=batch_id, status="completed", output_file_id="out", error_file_id=None)
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                self.files = FakeFiles()
+                self.batches = FakeBatches()
+
+            async def close(self):
+                pass
+
+        monkeypatch.setattr(openai_highlight_batch, "AsyncOpenAI", FakeClient)
+
+    elif provider == "anthropic":
+        custom_ids: list[str] = []
+
+        class FakeBatches:
+            async def create(self, *, requests):
+                custom_ids.extend(item["custom_id"] for item in requests)
+                submitted_keys.extend(expected_missing[:len(requests)])
+                return SimpleNamespace(id="batch-anthropic-demo")
+
+            async def retrieve(self, batch_id):
+                return SimpleNamespace(id=batch_id, processing_status="ended")
+
+            async def results(self, batch_id):
+                async def stream():
+                    for idx, cid in enumerate(custom_ids):
+                        payload = closing if idx == len(custom_ids) - 1 else empty
+                        yield SimpleNamespace(
+                            custom_id=cid,
+                            result=SimpleNamespace(
+                                type="succeeded",
+                                message=SimpleNamespace(
+                                    stop_reason="end_turn",
+                                    content=[SimpleNamespace(type="text", text=json.dumps(payload))],
+                                ),
+                            ),
+                        )
+                return stream()
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                self.messages = SimpleNamespace(batches=FakeBatches())
+
+            async def close(self):
+                pass
+
+        monkeypatch.setattr(anthropic_highlight_batch.anthropic, "AsyncAnthropic", FakeClient)
+
+    elif provider == "openrouter":
+        custom_ids = []
+
+        def or_handler(request):
+            if request.url.path.endswith("/endpoints"):
+                return httpx.Response(200, json={"data": {"endpoints": [{
+                    "supported_parameters": ["structured_outputs"], "max_completion_tokens": 8192,
+                }]}})
+            if request.method == "POST":
+                reqs = json.loads(request.content)["requests"]
+                custom_ids.extend(item["custom_id"] for item in reqs)
+                submitted_keys.extend(expected_missing[:len(reqs)])
+                return httpx.Response(202, json={"id": "batch-or-demo", "status": "validating"})
+            results = []
+            for idx, cid in enumerate(custom_ids):
+                payload = closing if idx == len(custom_ids) - 1 else empty
+                results.append({"custom_id": cid, "response": {"status_code": 200, "body": {
+                    "status": "completed", "output_text": json.dumps(payload),
+                }}})
+            return httpx.Response(200, json={"id": "batch-or-demo", "status": "completed", "results": results})
+
+        monkeypatch.setattr(openrouter_highlight_batch.httpx, "AsyncClient", lambda **kwargs: real_async_client(
+            base_url=kwargs["base_url"], transport=httpx.MockTransport(or_handler),
+        ))
+
+    elif provider == "ollama":
+        def ollama_handler(request):
+            prompt = json.loads(request.content)["prompt"]
+            is_closing = "59:55" in prompt
+            submitted_keys.append(expected_missing[-1] if is_closing else expected_missing[len(submitted_keys)])
+            payload = closing if is_closing else empty
+            return httpx.Response(200, json={"done": True, "done_reason": "stop", "response": json.dumps(payload)})
+
+        monkeypatch.setattr(ollama_highlight_batch.httpx, "AsyncClient", lambda **kwargs: real_async_client(
+            base_url=kwargs["base_url"], transport=httpx.MockTransport(ollama_handler),
+        ))
+
+    retry = await client.post(f"/tasks/batches/{batch_id}/retry", headers=headers, json={"task_id": first})
+    assert retry.status_code == 200, retry.text
+
+    waiting = await TaskService(db_session).process_task(first, URL, "youtube", user_id=user_id)
+    assert waiting["analysis_pending"] is True
+    status = (await client.get(f"/tasks/batches/{batch_id}", headers=headers)).json()
+    assert status["waiting_for_batch"] is True
+    assert status["parts"][0]["progress"] == 50
+
+    # Drive polling / local queue ticks until planning finishes and renders part 1 (0 owned clips).
+    result = waiting
+    for _ in range(5):
+        if not result.get("analysis_pending"):
+            break
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 0
+        await db_session.execute(text("""
+            UPDATE task_batches SET highlight_plan = highlight_plan || jsonb_build_object('ai_batch_poll_at', now())
+            WHERE id = :id
+        """), {"id": batch_id})
+        await db_session.commit()
+        assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
+        assert queue.enqueued_jobs[-1]["args"][0] == first
+        result = await TaskService(db_session).process_task(first, URL, "youtube", user_id=user_id)
+
+    assert result["clips_count"] == 0
+    assert len(submitted_keys) == len(expected_missing)
+    plan = (await get_batch_source(db_session, batch_id))["highlight_plan"]
+    assert plan["segments"][0]["end_time"] == "60:15"
     assert await dispatch_batch_parts(db_session, queue, batch_id=batch_id) == 1
     assert queue.enqueued_jobs[-1]["args"][0] == second

@@ -1,9 +1,11 @@
 {
   "sourceParts": {
     "waitingForGemini": "Aguardando a análise do Gemini…",
+    "waitingForBatch": "Aguardando a análise de IA em lote…",
     "planningHighlights": "Buscando os melhores momentos de toda a gravação…",
     "checkingDuration": "Verificando a duração do vídeo…",
     "verifiedDuration": "Duração do vídeo {duration}",
+    "liveCapture": "Transmissão ao vivo · Grava dois minutos quando o processamento começa",
     "estimatedDuration": "Duração estimada {duration}",
     "checkFailed": "Não foi possível verificar a duração deste vídeo.",
     "retryCheck": "Verificar novamente",
@@ -70,7 +72,7 @@
   "readyToUpload": "{size} · pronto para enviar",
   "removeFile": "Remover arquivo",
   "youtubeUrl": "URL do YouTube",
-  "urlPlaceholder": "Cole um link do YouTube ou solte um arquivo de vídeo",
+  "urlPlaceholder": "Cole um link de vídeo do YouTube, Twitch ou Kick",
   "uploadFile": "Enviar um arquivo de vídeo",
   "upload": "Enviar",
   "defaultTemplate": "Padrão",

@@ -6,7 +6,7 @@ const sourcePreflight = (seconds: number) => ({
   source_duration_seconds: seconds, part_limit_seconds: 5400, part_size_options_seconds: [3600, 5400],
   range_download_capability: "efficient", requires_range: seconds > 5400,
 });
-const sourceLinkPlaceholder = "Paste a YouTube, Twitch, or Kick VOD/clip link";
+const sourceLinkPlaceholder = "Paste a YouTube, Twitch, or Kick video link";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: { session: { id: "session", userId: "user", expiresAt: "2099-01-01T00:00:00Z" }, user: { id: "user", name: "Alex", email: "alex@example.com", emailVerified: true } } }));
@@ -58,6 +58,29 @@ test("full-frame framing can be selected and submitted on mobile", async ({ page
   await page.getByRole("button", { name: "Generate clips", exact: true }).click();
   await expect(page).toHaveURL(/\/tasks\/one$/);
   expect(submitted?.output_format).toBe("vertical_fit");
+});
+
+test("Twitch live link starts a two-minute capture", async ({ page }) => {
+  await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));
+  await page.route(/\/api\/tasks\/?(\?.*)?$/, route => route.fulfill({ json: { tasks: [] } }));
+  await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
+  await page.route("**/api/tasks/source-preflight", route => route.fulfill({ json: {
+    ...sourcePreflight(120), is_live: true, part_size_options_seconds: [], range_download_capability: "unsupported",
+  } }));
+  let submitted: Record<string, unknown> | undefined;
+  await page.route("**/api/tasks/create", async route => {
+    submitted = route.request().postDataJSON();
+    await route.fulfill({ json: { task_id: "one" } });
+  });
+  const url = "https://www.twitch.tv/demo_channel";
+  await page.goto("/");
+  await page.getByPlaceholder(sourceLinkPlaceholder).fill(url);
+  await expect(page.getByText("Live stream · Records two minutes when processing starts")).toBeVisible();
+  await page.screenshot({ path: "test-results/live-stream-capture.png" });
+  await page.getByRole("button", { name: "Generate clips", exact: true }).click();
+  await expect(page).toHaveURL(/\/tasks\/one$/);
+  expect(submitted?.source).toMatchObject({ url });
+  expect(submitted?.source_processing).toBeUndefined();
 });
 
 test("long source composer opens an ordered batch on mobile", async ({ page }) => {
@@ -540,7 +563,7 @@ for (const width of [390, 1280]) {
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(picker).toContainText("Long (1–2 min)");
-    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick VOD/clip link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+    await page.getByPlaceholder("Paste a YouTube, Twitch, or Kick video link").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByRole("button", { name: "Generate clips", exact: true }).click();
     await expect(page).toHaveURL(/\/tasks\/one$/);
     expect(submitted?.clip_length).toBe("long");

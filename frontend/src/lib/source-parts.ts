@@ -12,6 +12,7 @@ export type SourceChoices = {
 export type SourcePreflight = Omit<SourceChoices, "range_download_capability"> & {
   range_download_capability: SourceChoices["range_download_capability"] | "unsupported";
   requires_range: boolean;
+  is_live?: true;
 };
 
 export function parseSourcePreflight(data: unknown): SourcePreflight | null {
@@ -31,6 +32,7 @@ export function parseSourcePreflight(data: unknown): SourcePreflight | null {
     part_size_options_seconds: sizes,
     range_download_capability: capability,
     requires_range: duration > limit,
+    ...(detail.is_live === true && { is_live: true as const }),
   };
 }
 

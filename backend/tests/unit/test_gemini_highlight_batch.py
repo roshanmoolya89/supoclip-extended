@@ -5,14 +5,18 @@ import pytest
 
 from src.ai import TranscriptAnalysis
 from src.gemini_batch import GeminiBatchError, GeminiBatchPending, build_inline_batch
+from src.model_capabilities import ModelCapabilities, plan_batch_budget
 from src.services import gemini_highlight_batch as batches
 
 
 @pytest.mark.parametrize(("model_limit", "budget", "clip_limit"), [(65536, 8192, 5), (4096, 4096, 2), (1024, 1024, 1)])
 def test_analysis_request_uses_bounded_inline_gemini_schema(model_limit, budget, clip_limit):
+    capabilities = ModelCapabilities(
+        "google", "gemini-3-flash-preview", model_limit, 1_048_576, "provider_metadata",
+    )
     _, items = build_inline_batch(
         {"25": "Transcript"}, "Analyze", TranscriptAnalysis.model_json_schema(), "gemini-3-flash-preview",
-        output_token_limit=model_limit,
+        capabilities=capabilities, budget=plan_batch_budget(capabilities),
     )
     request = items[0]["request"]
     config = request["generationConfig"]
@@ -81,8 +85,10 @@ async def test_lost_submission_reply_is_recovered_and_partial_success_is_saved(m
             return httpx.Response(200, json={"outputTokenLimit": 65536})
         if request.method == "POST":
             published_name = json.loads(request.content)["batch"]["displayName"]
-            assert published_name == plan["gemini_batch"]["display_name"]
-            assert plan["gemini_batch"]["name"] is None
+            assert published_name == plan["ai_batch"]["display_name"]
+            assert plan["ai_batch"]["name"] is None
+            assert plan["ai_batch"]["provider"] == "google"
+            assert plan["ai_batch"]["state"] == "submitting"
             raise httpx.ReadTimeout("lost response")
         assert request.url.path == "/v1beta/batches"
         return httpx.Response(200, json={"operations": [{
@@ -114,6 +120,7 @@ async def test_lost_submission_reply_is_recovered_and_partial_success_is_saved(m
         ("POST", "/v1beta/models/gemini-3-flash-preview:batchGenerateContent"),
         ("GET", "/v1beta/batches"),
     ]
+    assert plan["ai_batch"] is None
     assert plan["gemini_batch"] is None
     assert plan["analysis_windows"] == completed == {"0": {"summary": "Already saved"}, "1": good}
     assert plan["gemini_batch_last_result"]["name"] == "batches/recovered"
@@ -142,6 +149,7 @@ async def test_gemini_batch_rejection_preserves_checkpoint_and_allows_normal_ret
             plan, api_key="test-key", model="gemini-3-flash-preview", batch_id="demo", window_key="same",
             clip_length="auto", saved_windows=saved, persist=persist, prompts={"1": "Missing window"},
         )
+    assert plan["ai_batch"] is None
     assert plan["gemini_batch"] is None
     assert saved == {"0": {"summary": "Already saved"}}
 

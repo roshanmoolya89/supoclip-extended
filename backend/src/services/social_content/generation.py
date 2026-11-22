@@ -34,6 +34,8 @@ SOCIAL_CONTENT_QUEUE = "supoclip_ai"
 SOCIAL_CONTENT_JOB = "generate_task_social_content"
 SOCIAL_CONTENT_TIMEOUT_SECONDS = 300
 CAPTION_BATCH_SIZE = 5
+POST_COPY_MAX_OUTPUT_TOKENS = 2048
+BATCH_POST_COPY_MAX_OUTPUT_TOKENS = 4096
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +342,12 @@ async def generate_post_copy(
     from ...workflows import llm
 
     prompt = build_generation_prompt(clip, merged_rules, provider, mention_tokens)
-    agent = llm.build_agent(GeneratedPostCopy, POST_COPY_SYSTEM_PROMPT, structural=False)
+    agent = llm.build_agent(
+        GeneratedPostCopy,
+        POST_COPY_SYSTEM_PROMPT,
+        structural=False,
+        max_output_tokens=POST_COPY_MAX_OUTPUT_TOKENS,
+    )
     result = await llm.run(agent, prompt, timeout=60, stats=stats, stage="social_captions")
     return result.output
 
@@ -357,7 +364,12 @@ async def generate_batch_post_copy(
     from ...workflows import llm
 
     prompt = build_batch_generation_prompt(clips, merged_rules, provider, mention_tokens)
-    agent = llm.build_agent(BatchGeneratedPostCopy, BATCH_POST_COPY_SYSTEM_PROMPT, structural=False)
+    agent = llm.build_agent(
+        BatchGeneratedPostCopy,
+        BATCH_POST_COPY_SYSTEM_PROMPT,
+        structural=False,
+        max_output_tokens=BATCH_POST_COPY_MAX_OUTPUT_TOKENS,
+    )
     result = await llm.run(agent, prompt, timeout=120, stats=stats, stage="social_captions")
     return result.output.clips
 

@@ -1114,3 +1114,33 @@ def test_download_errors_keep_their_wording():
 
     assert user_facing_error(StreamSourceError("This VOD is private")) == "This VOD is private"
     assert user_facing_error(YouTubeGeoRestrictedError()) == str(YouTubeGeoRestrictedError())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_captured", [False, True])
+async def test_live_task_processes_the_saved_recording(monkeypatch, already_captured):
+    service = build_task_service()
+    link = "https://twitch.tv/creator"
+    upload = "upload://live-task-1.mp4"
+    service.task_repo.get_task_by_id.return_value = {
+        "source_id": "source-1", "user_id": "user-1", "status": "queued",
+        "source_url": upload if already_captured else link,
+        "source_type": "video_url" if already_captured else "twitch",
+    }
+    service.task_repo.load_source_metadata.return_value = {"live_capture": {"broadcast_id": "broadcast"}}
+    service.source_repo.save_captured_source = AsyncMock()
+    service.task_repo.save_source_metadata = AsyncMock()
+    capture = AsyncMock(return_value=upload)
+    monkeypatch.setattr(task_service_module, "materialize_live_upload", capture)
+
+    await service.process_task(task_id="task-1", url=link, source_type="twitch")
+
+    assert service.video_service.process_video_complete.await_args.kwargs["url"] == upload
+    assert service.video_service.process_video_complete.await_args.kwargs["source_type"] == "video_url"
+    if already_captured:
+        capture.assert_not_awaited()
+        service.source_repo.save_captured_source.assert_not_awaited()
+    else:
+        assert capture.await_args.args == (link, "twitch", "broadcast", "user-1", "task-1")
+        service.source_repo.save_captured_source.assert_awaited_once_with(service.db, "source-1", upload)
+        assert service.task_repo.save_source_metadata.await_args.args[2]["live_capture"]["url"] == link

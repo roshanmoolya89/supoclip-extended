@@ -1,9 +1,11 @@
 {
   "sourceParts": {
     "waitingForGemini": "正在等待 Gemini 分析…",
+    "waitingForBatch": "正在等待 AI 批量分析…",
     "planningHighlights": "正在查找整段录制中的精彩片段…",
     "checkingDuration": "正在检查视频时长…",
     "verifiedDuration": "视频时长 {duration}",
+    "liveCapture": "直播 · 开始处理时录制两分钟",
     "estimatedDuration": "预计时长 {duration}",
     "checkFailed": "无法检查此视频的时长。",
     "retryCheck": "重新检查",
@@ -70,7 +72,7 @@
   "readyToUpload": "{size} · 可以上传",
   "removeFile": "移除文件",
   "youtubeUrl": "YouTube 链接",
-  "urlPlaceholder": "粘贴 YouTube 链接，或拖入视频文件",
+  "urlPlaceholder": "粘贴 YouTube、Twitch 或 Kick 视频链接",
   "uploadFile": "上传视频文件",
   "upload": "上传",
   "defaultTemplate": "默认",

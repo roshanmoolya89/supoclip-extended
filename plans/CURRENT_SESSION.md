@@ -1,32 +1,110 @@
 # Current Session State & Handoff Index
 
+## Current execution order
+
+1. **Live YouTube and Twitch clipping** — [implementation plan](active/live-stream-capture.md) and [execution contract](active/live-stream-capture-execution.md). Phase 1 (1A baseline, 1B dynamic transport fixtures/diagnostics, 1D operating results recorded in [Phase 1 Results](active/live-stream-capture-phase1-results.md)) is complete. Ready for Phase 2A (additive schema, capability gates, and repository).
+2. **Provider-aware AI validation and batching** — [active plan](active/provider-aware-ai-batches.md). Phases 1–4 implementation and hermetic verification (all five adapters, independent outline/topic fan-out, interactive call budgets, and PostgreSQL Retry generation) are complete. Live provider canaries remain explicitly deferred and opt-in-only until hosted credentials / local Ollama are configured.
+3. **Long-recording verification** — [active plan](active/long-video-range-and-splitting.md). Verify the full-length render and shared-storage fallback.
+
+## Completed — Live clipping Phase 1: Investigation, baseline & diagnostics (2026-11-22)
+
+- **Work Completed**:
+  - Investigated and diagnosed Twitch 120-second capture failure causes (discarded stderr, over-constrained duration tolerance, live edge buffer starvation, discontinuity timestamp jumps, and unbounded extraction threads).
+  - Implemented continuous, non-blocking asynchronous stderr draining (`_drain_stderr`) into a bounded circular ring buffer, preventing FFmpeg pipe deadlocks.
+  - Implemented credential and URL sanitization (`sanitize_diagnostic_text`) stripping signed query tokens, proxy passwords, and auth headers from diagnostics.
+  - Implemented structured failure classification (`classify_ffmpeg_failure`) categorizing failures into exact stages (`metadata`, `playlist`, `segment`, `mux`, `probe`, `timeout`, `quota`, `close`, `cancel`) and actionable cause codes.
+  - Implemented SSRF and egress safety validation (`validate_stream_url`) blocking private IPs, link-local, cloud metadata, and internal domain suffixes.
+  - Implemented `BoundedResolver` with explicit lifecycle management, timeout handling, and task cancellation to prevent threadpool accumulation.
+  - Implemented media verification and normalization (`verify_and_normalize_media`) checking video/audio presence, duration bounds, A/V sync offset (<100ms), and near-zero start time normalization via lossless remux (`-avoid_negative_ts make_zero`).
+  - Added `-avoid_negative_ts make_zero` and `-fflags +genpts+discardcorrupt` to preserve monotonic timestamps across HLS stream discontinuities.
+  - Added 21 new unit tests to `tests/unit/test_live_stream.py` (total 28 tests) covering sanitization, failure classification, SSRF protection, bounded resolver lifecycle, media verification, discontinuity recovery, and diagnostics on segment 404.
+  - Created [Phase 1 Results](active/live-stream-capture-phase1-results.md) recording toolchain baseline (yt-dlp 2026.10.21, FFmpeg 7.1.5), classified failure causes, platform route matrix, media timing results, cadence/quality/cost, and approved operating contract.
+- **Priority Note**: Non-Gemini provider canaries remain deferred and opt-in-only. Hosted YouTube live downloads remain gated on production egress verification. Preserve existing uncommitted prototype, provider batching, and badge follow-up changes.
+- **Next Task to Handle**: Phase 2A of [live YouTube and Twitch clipping](active/live-stream-capture.md) — implement additive database schema (`live_sessions`, `live_windows`, `live_spend_reservations`), capability gates, and `live_session_repository.py`.
+- **Handoff Checklist**: 244 focused backend unit tests passed (including all 28 in `test_live_stream.py`), 33 frontend unit tests passed, `make check` passed (ESLint 0 warnings, Prisma generate, TypeScript clean), Playwright mocked live test passed. All changes remain unstaged in the working tree.
+
+## Planning review — Live clipping readiness (2026-11-22)
+
+- **Work Completed**: Reviewed prototype capture, task admission/service, fixed-batch schema/dispatch, minute ledger, authentication and worker supervision. Added the [execution contract](active/live-stream-capture-execution.md) with code-specific risks, state/API/error definitions, transaction sequencing, bounded fallback rules, phase exit gates, regression matrix and rollback. Updated the parent plan and backlog. This review completes planning work; the implementation plan remains active, not archived.
+- **Priority Note**: Provider live canaries remain open; do not enable unverified adapters. Live Phase 1 investigation can proceed independently. Phase 2 requires captured evidence and finalized operating decisions. Existing prototype/provider/badge edits remain uncommitted; preserve them. No production restart, paid canary or application changes were performed in this review.
+- **Next Task to Handle**: Live clipping Phase 1A baseline and Phase 1B synthetic media/failure checks if provider credentials remain unavailable. Follow the execution contract's exact next assignment; record actual results before proceeding to hosted route/quality checks or Phase 2.
+- **Handoff Checklist**: Planning-only changes; relative documentation links and added diff whitespace checked. Application tests were not rerun, and container health was not rechecked. Prior test counts below are historical evidence, not verification of this review. The working tree retains pre-existing mixed application changes.
+
+## In progress — Provider-aware AI batching, Phase 4 rollout and verification (2026-11-22)
+
+- **Work Completed**: Unified `BatchPending`/`BatchError` base exceptions across all five adapters so `ai.py` and `task_service.py` never wrap non-Gemini pending/error states in `RuntimeError`. Added zero-latency model-aware interactive budgets (`plan_interactive_budget`, `interactive_budget_for_model`, OpenRouter vendor-family fallback, and `fanout_concurrency`) and wired them into transcript/workflow agents, studio AI edits, social captions, social post copy, and cancellation review judging while preserving deadlines. Added schema-validated per-window checkpointing and model-aware concurrency (`run_independent_fanout`) to `workflows/outline.py` and `workflows/topic.py` while keeping `outline_reduce`, `TopicFinish`, `TopicRanking`, rerank, and repair sequential. Added a 5-provider x 6-scenario unit verification matrix (`test_ai_batch_matrix.py`) and end-to-end PostgreSQL Retry generation tests for all five providers (`test_shared_youtube_transcript.py`).
+- **Priority Note**: Live provider canaries (OpenAI, Anthropic, OpenRouter test accounts and a running local Ollama model) remain open because no hosted keys or local Ollama server are configured here. Keep non-Gemini adapters opt-in via `AI_BATCH_PROVIDER` until those live canaries pass. The uncommitted live-capture prototype remains in the dirty working tree.
+- **Next Task to Handle**: Either run the bounded live provider canaries once credentials / local Ollama are available, or advance to Phase 1 of [live YouTube and Twitch clipping](active/live-stream-capture.md) (reproduce/classify the full-window Twitch failure and run the hosted YouTube egress canary).
+- **Handoff Checklist**: 457 focused backend unit tests, 9 shared-transcript PostgreSQL integration tests (against a disposable container), frontend lint/typecheck (`make check`), changelog tests, and `git diff --check` pass. Disposable Postgres container was removed. Working-tree changes remain uncommitted in the existing dirty tree.
+
+## In progress — Provider-aware AI batching, Phase 3 adapters (2026-11-22)
+
+- **Work Completed**: Added Anthropic Message Batches, OpenRouter native Batch, and a checkpointed local Ollama queue to the existing OpenAI/Gemini dispatch. Anthropic and OpenRouter recover ambiguous submissions using unique request IDs without another create call. OpenRouter checks eligible endpoint limits and keeps routing/data policy. Ollama processes two windows per tick. All pending/error states now enter the worker's waiting and analysis-error paths. The batch page and worker use provider-neutral waiting text, and the changelog documents the opt-in support.
+- **Priority Note**: No OpenAI, Anthropic, or OpenRouter key is configured locally, and no Ollama server is reachable. OpenRouter's provider API has no cancel endpoint; local cancellation stops polling but accepted remote work may continue. Keep all new providers opt-in until their canaries pass. The separate live-capture prototype remains in the dirty working tree.
+- **Next Task to Handle**: With bounded test credentials, run one synthetic transcript Batch canary per hosted provider, testing submission, poll/restart, malformed and mixed results, and cancellation where available. Run Ollama against a local model. Then execute Phase 4 workload rollout and retry checks.
+- **Handoff Checklist**: 107 focused backend tests, frontend lint/typecheck, five targeted frontend tests, and `git diff --check` pass. The broad backend unit run from `backend/` passed 5,085 tests and retained 20 existing media/stream/feedback failures with 372 skips. No paid provider submission occurred. Work remains uncommitted in the pre-existing dirty tree.
+
+- **Work Completed**: Verified OpenAI's strict schema contract against the generated transcript schema and adapted it to require every field, reject extra fields, and omit defaults. Collected separate per-request error files, rejected duplicate keyed output, searched all batch-list pages during ambiguous submission recovery, and exercised the lost-reply/mixed-success flow with a hermetic fake client. The saved intent is reused without another paid submission.
+- **Priority Note**: Live-account verification remains open; no OpenAI API key is set in the process or local `.env`. Keep OpenAI opt-in with `AI_BATCH_PROVIDER=openai` and a matching `LLM` and API key; do not enable it by default before checking actual provider acceptance and restart behavior. The existing working tree also contains the separate live-capture prototype.
+- **Next Task to Handle**: Run a bounded live OpenAI Batch canary using a test account and synthetic transcript windows, checking provider acceptance, poll/restart recovery, error files, and cancellation. Then continue the remaining Phase 3 provider adapters.
+- **Handoff Checklist**: 44 focused provider/model tests pass with `--no-cov`; the focused subset triggers the repository-wide coverage threshold without that flag. The changes remain uncommitted in the existing dirty working tree. No paid OpenAI request was made in this checkpoint.
+
+- **Work Completed**: Added OpenAI to provider resolution and dispatch, a JSONL Responses API batch builder with strict transcript structured output, durable submit/poll/result state, keyed mixed-success collection, and cancellation dispatch. Added focused unit coverage for provider matching, JSONL shape, duplicate/custom-ID output handling, dispatch, and cancellation.
+- **Priority Note**: The adapter is implemented but not yet verified against a real OpenAI account or ambiguous submission/restart behavior. Keep it opt-in via `AI_BATCH_PROVIDER=openai` and a matching `LLM=openai:<model>`.
+- **Next Task to Handle**: Continue with the latest Phase 3 checkpoint above: verify a bounded live OpenAI Batch canary when a test credential is available, then work through the other provider adapters.
+- **Handoff Checklist**: The earlier 29-test checkpoint has been superseded by the 44-test hermetic run above. Working-tree changes include adapter source, tests, and plan updates; Gemini behavior remains unchanged.
+
+## Completed — Provider-aware AI batching, Phase 2 (2026-11-22)
+
+- **Work Completed**: Added model-capability and workload-budget planning (`model_capabilities.py`), a provider-neutral durable `ai_batch` job with explicit `AI_BATCH_PROVIDER` selection and adapter dispatch (`ai_batch.py`), and legacy `gemini_batch` reads. Jobs record provider, model, submission intent, and budget before the paid request. The batch page returns `waiting_for_batch` with `waiting_for_gemini` kept as an alias. [Active plan](active/provider-aware-ai-batches.md)
+- **Priority Note**: Gemini is still the only adapter. A configured batch provider must match the model in `LLM`; unsupported or mismatched values fail before planning. Existing pending `gemini_batch` jobs keep polling.
+- **Next Task to Handle**: Phase 3. Add the first additional adapter (OpenAI Batch with a JSONL input and Responses structured output), then exercise mixed success, cancellation, resume, and ambiguous submission before enabling it.
+- **Handoff Checklist**: 88 focused backend unit tests and 5 shared-transcript integration tests pass against a disposable PostgreSQL database. Frontend lint, typecheck, and the changelog test pass. The full backend unit suite still has 20 failures in stream, source-range, HLS, and feedback tests that predate this change and belong to the uncommitted live-capture prototype. Source and plan changes are uncommitted on top of that prototype.
+
+## Completed — Plan cleanup (2026-11-22)
+
+- **Work Completed**: Archived [YouTube rate-limit recovery](archive/youtube-rate-limit-retry.md), the [upstream merge](archive/merge-upstream-2026-11-21.md), and [early source validation](archive/source-preflight.md). A read-only local PostgreSQL query confirmed completion of the retried batch. Git history confirmed the intended merge was committed.
+- **Priority Note**: Local YouTube OAuth verification is a separate backlog follow-up. The natural-break planner remains deferred. Long-recording and shared-storage verification remain open.
+- **Next Task to Handle**: Provider-aware AI validation and batching, Phase 2. Start with model capability checks and durable provider job state.
+- **Handoff Checklist**: This pass updated planning files only. The application working tree and running services retained their prior state. Earlier verification is recorded in the archived plans.
+
+## Next Up — Live YouTube and Twitch clipping (2026-11-22)
+
+- **Work Completed**: Updated the [implementation plan](active/live-stream-capture.md) with a hosted YouTube route canary, a pre-schema operating contract, timestamp normalization, a 60/120/180-second quality and cost benchmark, paid-API spend limits, deployment draining, and a proposed rights policy. The [prototype handoff](active/live-stream-capture-handoff.md) records the earlier code and test evidence.
+- **Priority Note**: Finish [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) first. Live clipping is the first Next Up item. Keep hosted YouTube live gated on its approved egress canary. Confirm the cap, window duration and minimum, billing, spend budgets, and rights policy before Phase 2. The live prototype remains uncommitted.
+- **Next Task to Handle**: When live clipping reaches the top of the current execution order, start Phase 1 with the hosted YouTube canary and full-window Twitch diagnosis. Then benchmark capture cadence and freeze the operating contract.
+- **Handoff Checklist**: This pass changed planning files only. Prior focused tests and short public captures passed. The Twitch full-window attempt failed, the YouTube attempt was stopped, and the disposable worker was removed. The working tree also holds a separate published-badge follow-up.
+
+## Completed — Published clip badges verification (2026-11-22)
+
+- **Work Completed**: Verified badges against the local Compose app. Restored the task lookup return value and verified that a successfully published clip appears in the badge data. Passed 202 backend tests, 67 frontend tests, lint, typecheck, and the mobile publishing smoke with demo data. [Archived plan](archive/published-clip-badges.md)
+- **Priority Note**: The upstream merge and badge feature are already committed. The follow-up lookup fix and regression assertion remain in the working tree.
+- **Next Task to Handle**: Resume phase 2 of [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) by adding model capability checks and generalizing durable batch state.
+- **Handoff Checklist**: The frontend and API are healthy. The frontend was recreated to refresh its bound changelog, and both entries render in the local app. Tests used disposable PostgreSQL and a fake publishing provider.
+
 ## Completed — Batch part clip counts (2026-11-22)
 
 - **Work Completed**: The batch page now shows how many clips each part produced beside its source range, including `0 clips` for finished parts without results. The batch response returns a per-part `clips_count`. Added copy in all six locales, a batch page rendering test, and a backend integration assertion. [Archived plan](archive/batch-part-clip-counts.md)
-- **Priority Note**: The merge still requires approval to commit. Frontend and backend sources are mounted into the local Compose services, so the change is live without a rebuild.
-- **Next Task to Handle**: After merge approval, continue phase 2 of [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) by adding model capability checks and generalizing durable batch state.
-- **Handoff Checklist**: Frontend lint and typecheck pass. The batch page test, changelog test, and all six source batch integration tests pass against a disposable PostgreSQL instance. Changes are unstaged on top of the pending merge.
+- **Priority Note**: Frontend and backend sources were mounted into local Compose for this verification.
+- **Next Task to Handle**: See the current execution order above.
+- **Handoff Checklist**: Frontend lint and typecheck pass. The batch page test, changelog test, and all six source batch integration tests pass against a disposable PostgreSQL instance. The changes were unstaged when this verification ran.
 
 ## Completed — Published clip badges (2026-11-22)
 
 - **Work Completed**: Added a Published badge on clip tiles, series parts, recaps, and trailers. The badge updates when publishing completes and uses the full task's published clip IDs. Lint, typecheck, 196 backend tests, 67 frontend tests, and two Playwright checks passed. [Archived plan](archive/published-clip-badges.md)
-- **Priority Note**: The merge still requires approval to commit.
-- **Next Task to Handle**: After merge approval, continue phase 2 of [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) by adding model capability checks and generalizing durable batch state.
-- **Handoff Checklist**: The local Compose app is healthy and serves the updated changelog. The browser test used demo data and mocked publishing. The feature changes are unstaged on top of the pending merge.
+- **Next Task to Handle**: See the current execution order above.
+- **Handoff Checklist**: The local Compose app is healthy and serves the updated changelog. The browser test used demo data and mocked publishing. The feature changes were unstaged when this verification ran.
 
 ## Completed — Regenerate a source part (2026-11-22)
 
 - **Work Completed**: Added a batch-page action to regenerate one finished range using its saved settings. The new run performs fresh analysis and keeps the original generation available. Lint, typecheck, worker and API tests, and browser checks passed. [Archived plan](archive/regenerate-source-part.md)
-- **Priority Note**: Starting the action creates a new generation with normal processing allowance checks. The earlier merge still requires approval to commit.
-- **Next Task to Handle**: After merge approval, resume [provider-aware AI validation and batching](active/provider-aware-ai-batches.md). Long-recording verification remains next in the backlog.
-- **Handoff Checklist**: The feature is available in the local Compose app, the worker heartbeat is healthy, and the disposable test services were removed. The feature changes are unstaged on top of the pending merge.
+- **Priority Note**: Starting the action creates a new generation with normal processing allowance checks.
+- **Next Task to Handle**: See the current execution order above.
+- **Handoff Checklist**: The feature is available in the local Compose app, the worker heartbeat is healthy, and the disposable test services were removed. The feature changes were unstaged when this verification ran.
 
-## In review — Upstream merge (2026-11-21)
+## Completed — Upstream merge (2026-11-22)
 
-- **Work Completed**: Resolved and staged the merge. Verified animated captions, workspace-scoped scheduling, dynamic edits on split tasks, and the team section picker. Rebuilt the images, passed frontend, MCP, and browser suites, and reproduced the remaining Linux interview test failure on upstream. Removed the comparison worktrees. See the [merge plan](active/merge-upstream-2026-11-21.md) for test results.
-- **Priority Note**: Get explicit approval before committing the merge. The existing local Compose project serves its previous images until the merged images are brought up. The Google OAuth client needs the localhost callback before the YouTube connection can complete.
-- **Next Task to Handle**: Commit after approval, then rebuild the local Compose project and verify YouTube OAuth. Resume [provider-aware AI validation and batching](active/provider-aware-ai-batches.md) after the merge.
-- **Handoff Checklist**: `MERGE_HEAD` and the pre-merge backup branch are available. The staged changes are ready for review and `.env` is ignored. The existing local Compose project is healthy and the disposable services have been removed.
+The merge was committed with both intended parents after conflict resolution and local verification. The [archived plan](archive/merge-upstream-2026-11-21.md) records the test results and local YouTube OAuth follow-up.
 
 ## Completed — Source batch empty part (2026-11-21)
 
@@ -90,9 +168,9 @@
 - **Next Task to Handle**: Long-recording verification. Verify a full-length render using the existing batch flow.
 - **Handoff Checklist**: The local API auto-reloaded and the worker restarted after the video queue drained. Both are healthy, and the video queue is empty. Working-tree edits remain uncommitted.
 
-## Active task — Early source validation and smart split points (2026-11-19)
+## Completed — Early source validation (2026-11-19)
 
-Active plan: [Early source validation and smart split points](active/source-preflight-and-smart-splits.md).
+[Archived source preflight plan](archive/source-preflight.md). The [natural-break planner](active/source-preflight-and-smart-splits.md) remains deferred.
 
 - **Work Completed**: Implemented inline link verification, verified duration and split estimates, temporary failure retry, and uploaded-file estimates. Verified the mobile composer and processing dialog against a live 39,140-second Twitch VOD. The Redis cache is scoped by user, exact source URL, and source limit and expires after two minutes. The changelog entry renders on local `/changelog`.
 - **Priority Note**: Task creation retains authority over current billing and source limits. The local API and worker now use a 25-hour original recording ceiling with a three-hour per-part limit. Active VODs report their in-progress state and can be retried after the stream ends. Shared object storage is still required to verify the previous plan's remote full-download fallback.

@@ -352,6 +352,7 @@ def _fetch_video_info_with_ytdlp(
         "like_count": info.get("like_count"),
         "thumbnail": info.get("thumbnail"),
         "format_id": info.get("format_id"),
+        **({"is_live": True} if info.get("is_live") is True or info.get("live_status") == "is_live" else {}),
         "resolution": info.get("resolution"),
         "fps": info.get("fps"),
         "filesize": info.get("filesize"),
@@ -387,7 +388,7 @@ def _fetch_video_info_with_youtube_data_api(
             "key": api_key,
             "fields": (
                 "items(id,"
-                "snippet(title,description,channelTitle,publishedAt,"
+                "snippet(title,description,channelTitle,publishedAt,liveBroadcastContent,"
                 "thumbnails(default(url),medium(url),high(url),standard(url),maxres(url))),"
                 "contentDetails(duration,contentRating(ytRating)),"
                 "statistics(viewCount,likeCount))"
@@ -413,6 +414,7 @@ def _fetch_video_info_with_youtube_data_api(
     normalized.update(
         {
             "title": snippet.get("title"),
+            **({"is_live": True} if snippet.get("liveBroadcastContent") == "live" else {}),
             "description": snippet.get("description", ""),
             "duration": _parse_iso8601_duration_to_seconds(raw_duration) if raw_duration is not None else None,
             "uploader": snippet.get("channelTitle"),
@@ -498,7 +500,7 @@ def get_youtube_video_info(
                     else _fetch_video_info_with_ytdlp(url, **options)
                 )
 
-            if not has_verified_duration(video_info):
+            if not ((video_info or {}).get("is_live") or has_verified_duration(video_info)):
                 logger.warning(
                     "YouTube metadata provider %s returned no duration for %s",
                     provider,

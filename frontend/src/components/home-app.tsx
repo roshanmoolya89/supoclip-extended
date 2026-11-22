@@ -1320,7 +1320,9 @@ export default function HomeApp() {
                 {sourceCheck?.status === "error" && (sourceCheck.message || t("sourceParts.checkFailed"))}
                 {verifiedSeconds !== undefined && (
                   <>
-                    <p>{t("sourceParts.verifiedDuration", { duration: sourceClock(verifiedSeconds) })}</p>
+                    <p>{verifiedSource?.is_live
+                      ? t("sourceParts.liveCapture")
+                      : t("sourceParts.verifiedDuration", { duration: sourceClock(verifiedSeconds) })}</p>
                     {verifiedChoices?.part_size_options_seconds.map((seconds) => (
                       <p key={seconds}>{t("sourceParts.splitEstimate", {
                         count: Math.ceil(verifiedChoices.source_duration_seconds / seconds),

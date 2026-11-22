@@ -35,3 +35,33 @@ async def test_rejects_invalid_caption(monkeypatch, output):
     ))
     with pytest.raises(ValueError):
         await captions.generate_social_caption("test-key", {"text": "Transcript"}, "youtube")
+
+
+async def test_social_content_post_copy_uses_bounded_budgets_and_deadlines(monkeypatch):
+    from src.services.social_content import generation
+    from src.workflows import llm
+
+    calls = []
+
+    def fake_build_agent(output_type, system_prompt, *, structural, max_output_tokens=None):
+        calls.append(("build", output_type.__name__, structural, max_output_tokens))
+        return SimpleNamespace(name=output_type.__name__)
+
+    async def fake_run(agent, prompt, *, timeout=None, stats=None, stage=""):
+        calls.append(("run", agent.name, timeout, stage))
+        if agent.name == "GeneratedPostCopy":
+            return SimpleNamespace(output=generation.GeneratedPostCopy(title="", caption="Hello", hashtags=[]))
+        return SimpleNamespace(output=generation.BatchGeneratedPostCopy(clips=[]))
+
+    monkeypatch.setattr(llm, "build_agent", fake_build_agent)
+    monkeypatch.setattr(llm, "run", fake_run)
+
+    await generation.generate_post_copy({"id": "c1", "text": "hi"}, {}, "tiktok", [])
+    await generation.generate_batch_post_copy([{"id": "c1", "text": "hi"}], {}, "tiktok", [])
+
+    assert calls == [
+        ("build", "GeneratedPostCopy", False, generation.POST_COPY_MAX_OUTPUT_TOKENS),
+        ("run", "GeneratedPostCopy", 60, "social_captions"),
+        ("build", "BatchGeneratedPostCopy", False, generation.BATCH_POST_COPY_MAX_OUTPUT_TOKENS),
+        ("run", "BatchGeneratedPostCopy", 120, "social_captions"),
+    ]

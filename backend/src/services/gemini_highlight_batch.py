@@ -9,11 +9,13 @@ import httpx
 from pydantic import ValidationError
 
 from ..ai import TranscriptAnalysis, TranscriptSegment, build_transcript_system_prompt
+from ..ai_batch import pending_batch_job
 from ..ai_output import collect_batch_outputs
 from ..gemini_batch import (
     GeminiBatchClient, GeminiBatchError, GeminiBatchHTTPError, GeminiBatchPending,
     batch_job_name, build_inline_batch, gemini_http_client, inline_results,
 )
+from ..model_capabilities import plan_batch_budget
 from ..repositories.edit_transaction import TaskCancelled
 
 logger = logging.getLogger(__name__)
@@ -78,9 +80,11 @@ async def advance_gemini_highlights(
     plan: dict, *, api_key: str, model: str, batch_id: str, window_key: str, clip_length: str,
     saved_windows: dict, persist, prompts: dict[str, str] | None = None,
 ) -> None:
-    job = plan.get("gemini_batch")
+    job = pending_batch_job(plan)
     if not api_key:
         raise GeminiBatchError("Configure the Gemini API key for this analysis batch and retry generation.")
+    if job and job["provider"] != "google":
+        raise GeminiBatchError("The pending batch uses a different provider. Restore the previous model and retry generation.")
     if job and (job["window_key"] != window_key or job["model"] != model):
         raise GeminiBatchError("The pending Gemini batch uses different analysis settings. Restore the previous settings and retry generation.")
 
@@ -88,7 +92,7 @@ async def advance_gemini_highlights(
         client = GeminiBatchClient(http)
         if not job:
             try:
-                output_token_limit = await client.output_token_limit(model)
+                capabilities = await client.capabilities(model)
             except GeminiBatchHTTPError as exc:
                 raise GeminiBatchError(
                     f"Could not check the Gemini model's output limit (HTTP {exc.status}). "
@@ -98,23 +102,26 @@ async def advance_gemini_highlights(
                 raise GeminiBatchError(
                     "Could not verify the Gemini model's output limit. Retry generation to check it again."
                 ) from None
+            budget = plan_batch_budget(capabilities)
             keys, requests = build_inline_batch(
                 prompts or {}, build_transcript_system_prompt(clip_length), TranscriptAnalysis.model_json_schema(),
-                model, output_token_limit=output_token_limit,
+                model, capabilities=capabilities, budget=budget,
             )
-            job = {"display_name": f"supoclip-{batch_id}-{uuid4().hex[:12]}", "name": None,
-                   "created_at": time.time(), "window_key": window_key, "model": model, "keys": keys,
-                   "max_output_tokens": requests[0]["request"]["generationConfig"]["maxOutputTokens"]}
+            job = {"provider": "google", "model": model,
+                   "display_name": f"supoclip-{batch_id}-{uuid4().hex[:12]}", "name": None,
+                   "state": "submitting", "intent_at": time.time(), "created_at": time.time(),
+                   "window_key": window_key, "keys": keys, "budget": budget.as_dict(),
+                   "max_output_tokens": budget.output_tokens}
             # Create is non-idempotent. Write the intent before making the paid request.
-            await persist({"gemini_batch": job})
+            await persist({"ai_batch": job, "gemini_batch": None})
             try:
                 operation = await client.create(model, job["display_name"], requests)
             except GeminiBatchError:
-                await persist({"gemini_batch": None})
+                await persist({"ai_batch": None, "gemini_batch": None})
                 raise
             except GeminiBatchHTTPError as exc:
                 if 400 <= exc.status < 500 and exc.status != 408:
-                    await persist({"gemini_batch": None})
+                    await persist({"ai_batch": None, "gemini_batch": None})
                     if exc.status == 429:
                         raise GeminiBatchError("Gemini Batch quota is exhausted. Retry generation when quota is available.") from None
                     raise GeminiBatchError(
@@ -126,7 +133,7 @@ async def advance_gemini_highlights(
             name = batch_job_name(operation)
             if name:
                 try:
-                    await persist({"gemini_batch": {**job, "name": name}})
+                    await persist({"ai_batch": {**job, "name": name, "state": "submitted"}, "gemini_batch": None})
                 except TaskCancelled:
                     await _cancel_remote(client, name)
                     raise
@@ -152,7 +159,8 @@ async def advance_gemini_highlights(
                 raise GeminiBatchPending()
             raise GeminiBatchError("Could not confirm the earlier Gemini Batch submission. Retry generation to look for the same job again.")
         if not job["name"]:
-            await persist({"gemini_batch": {**job, "name": batch_job_name(operation)}})
+            await persist({"ai_batch": {**job, "name": batch_job_name(operation), "state": "submitted"},
+                           "gemini_batch": None})
 
         state = (operation.get("metadata") or {}).get("state") or operation.get("state")
         if isinstance(state, str) and state.startswith("BATCH_STATE_"):
@@ -166,12 +174,16 @@ async def advance_gemini_highlights(
         completed, failures = collect_gemini_analyses(operation, job["keys"])
         incomplete = len(job["keys"]) - len(completed)
         last_result = {
+            "provider": job["provider"], "model": job["model"],
             "name": batch_job_name(operation) or job["name"], "state": state,
             "requested": len(job["keys"]), "saved": len(completed), "failures": failures,
         }
+        if "budget" in job:
+            last_result["budget"] = job["budget"]
         if "max_output_tokens" in job:
             last_result["max_output_tokens"] = job["max_output_tokens"]
-        await persist({"gemini_batch": None, "analysis_windows": {**saved_windows, **completed},
+        await persist({"ai_batch": None, "gemini_batch": None,
+                       "analysis_windows": {**saved_windows, **completed},
                        "window_key": window_key, "gemini_batch_last_result": last_result})
         saved_windows.update(completed)
         if incomplete:

@@ -38,6 +38,7 @@ from .stream_transfer import (
     check_transfer, extend_transfer_overall, local_work, transfer_scope,
 )
 from .config import get_config
+from .live_stream import LIVE_CAPTURE_SECONDS, is_live_broadcast
 from .source_parts import SOURCE_DURATION_TOLERANCE
 from .youtube_proxy import normalize_country, render_proxy_url, sticky_session_id
 from .youtube_source import CachedPiece, assemble_timeline, merge_ranges, ranges_from_segments
@@ -51,9 +52,9 @@ REGION_VOD_MESSAGE = (
 FETCH_FAILED_MESSAGE = "We couldn't fetch this video, try again later"
 TIMEOUT_MESSAGE = "The download timed out before the video finished. Try again in a few minutes."
 LIVE_MESSAGE = "Live streams aren't supported. Use a VOD or clip URL instead."
-TWITCH_UNSUPPORTED_MESSAGE = "Unsupported Twitch URL. Use a Twitch VOD (twitch.tv/videos/<id>) or clip URL."
+TWITCH_UNSUPPORTED_MESSAGE = "Unsupported Twitch URL. Use a live channel, VOD, or clip link."
 KICK_UNSUPPORTED_MESSAGE = "Unsupported Kick URL. Use a Kick VOD (kick.com/<channel>/videos/<id>) or clip URL."
-UNSUPPORTED_SOURCE_MESSAGE = "Only YouTube, Twitch VOD/clip, Kick VOD/clip, or uploaded video sources are supported"
+UNSUPPORTED_SOURCE_MESSAGE = "Only YouTube, Twitch, Kick VOD/clip, or uploaded video sources are supported"
 
 WORK_DIRNAME = "stream-work"
 PROCESSING_OPERATION = "job"
@@ -183,7 +184,7 @@ def detect_stream_source(url: str) -> tuple[str, str, str]:
         if m := _TWITCH_CHANNEL_CLIP.fullmatch(path):
             return "twitch", "clip", m.group("id")
         if path != "/" and _TWITCH_CHANNEL.fullmatch(path) and path.lower() not in {"/videos", "/directory", "/search", "/settings"}:
-            raise ValueError(LIVE_MESSAGE)
+            return "twitch", "live", path[1:].lower()
         raise ValueError(TWITCH_UNSUPPORTED_MESSAGE)
     if host == "clips.twitch.tv":
         if m := _TWITCH_CLIP.fullmatch(path):
@@ -267,7 +268,7 @@ def _reject_unavailable(info: dict) -> None:
         raise StreamSourceError(PRIVATE_VOD_MESSAGE)
     if availability in _REGION_AVAILABILITY:
         raise StreamSourceError(REGION_VOD_MESSAGE)
-    if info.get("is_live") is True or info.get("live_status") == "is_live":
+    if is_live_broadcast(info):
         raise StreamRecordingInProgressError(
             "This recording is still in progress. Try this link again once the stream ends."
         )
@@ -1241,6 +1242,23 @@ def fetch_stream_info(url: str, *, deadline_seconds: float = PREFLIGHT_DEADLINE_
     instead of running the actor again. parsebird never runs here.
     """
     source, kind, source_id = detect_stream_source(url)
+    if kind == "live":
+        canonical_url = f"https://www.twitch.tv/{source_id}"
+        deadline = time.monotonic() + deadline_seconds
+        proxy_url = get_config().youtube_proxy_url or ""
+        providers = ["direct", "proxy"] if urlparse(proxy_url).scheme == "http" else ["direct"]
+        for provider in providers:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                info = _extract(canonical_url, provider, session=f"preflight{source_id}", deadline=deadline)
+            except Exception:
+                continue
+            if not is_live_broadcast(info) or not info.get("id"):
+                raise StreamSourceError("This Twitch channel is currently offline.")
+            return {"id": str(info["id"]), "title": info.get("description") or info.get("title"),
+                    "duration": LIVE_CAPTURE_SECONDS, "is_live": True}
+        raise StreamSourceError("Could not open this Twitch channel. Check that it is streaming live and try again.")
     host = _url_host(url)
     deadline = time.monotonic() + deadline_seconds
     failures: list[str] = []

@@ -163,15 +163,81 @@ def test_the_production_model_gets_room_to_finish_long_plans(monkeypatch):
     llm._agents.clear()
 
     hosted = llm.build_agent(Answer, "system", structural=True)
+    short_caption = llm.build_agent(Answer, "system", structural=False, max_output_tokens=2048)
+    llm._agents.clear()
+    monkeypatch.setattr(llm, "get_config", lambda: _config(llm="openrouter:vendor/small", rerank_llm="openrouter:vendor/small", openrouter_api_key="or-key"))
+    small_openrouter = llm.build_agent(Answer, "system", structural=True)
     llm._agents.clear()
     monkeypatch.setattr(llm, "get_config", lambda: _config(llm="ollama:qwen", rerank_llm="ollama:qwen"))
     local = llm.build_agent(Answer, "system", structural=True)
 
     assert hosted.model_settings == {"max_tokens": llm.MAX_OUTPUT_TOKENS, "timeout": llm.CALL_TIMEOUT_SECONDS}
+    assert short_caption.model_settings == {"max_tokens": 2048, "timeout": llm.CALL_TIMEOUT_SECONDS}
+    assert short_caption is not hosted
+    assert small_openrouter.model_settings == {"max_tokens": 8192, "timeout": llm.CALL_TIMEOUT_SECONDS}
     # Thinking counts toward the cap: a real series draft wrote 14.9k output tokens.
     assert llm.MAX_OUTPUT_TOKENS >= 32000
     assert local.model_settings is None
     llm._agents.clear()
+
+
+@pytest.mark.asyncio
+async def test_independent_fanout_checkpoints_windows_and_bounds_ollama_concurrency():
+    from workflow_planner_fakes import MemoryCache
+
+    cache = MemoryCache()
+    calls = []
+    fail_second = True
+
+    async def produce(idx: int) -> Answer:
+        calls.append(idx)
+        if idx == 2 and fail_second:
+            raise RuntimeError("transient window failure")
+        return Answer(value=idx * 10)
+
+    with pytest.raises(RuntimeError, match="transient window failure"):
+        await llm.run_independent_fanout(
+            [("1", lambda: produce(1)), ("2", lambda: produce(2))],
+            output_type=Answer,
+            concurrency=1,
+            model="openai:gpt-5-mini",
+            cache=cache,
+            cache_prefix="fanout:demo",
+        )
+    assert calls == [1, 2]
+
+    fail_second = False
+    results = await llm.run_independent_fanout(
+        [("1", lambda: produce(1)), ("2", lambda: produce(2))],
+        output_type=Answer,
+        concurrency=1,
+        model="openai:gpt-5-mini",
+        cache=cache,
+        cache_prefix="fanout:demo",
+    )
+    assert [item.value for item in results] == [10, 20]
+    assert calls == [1, 2, 2]
+
+    # Ollama local fan-out caps concurrency at 2 even when caller requests 3.
+    active = 0
+    peak = 0
+
+    async def tracked(idx: int) -> Answer:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return Answer(value=idx)
+
+    out = await llm.run_independent_fanout(
+        [(str(i), lambda i=i: tracked(i)) for i in range(4)],
+        output_type=Answer,
+        concurrency=3,
+        model="ollama:qwen3.8:27b",
+    )
+    assert [item.value for item in out] == [0, 1, 2, 3]
+    assert peak <= 2
 
 
 def test_build_agent_refuses_a_model_without_its_key(monkeypatch):

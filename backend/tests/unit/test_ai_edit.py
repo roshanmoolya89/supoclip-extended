@@ -587,3 +587,25 @@ async def test_concurrent_requests_cannot_exceed_monthly_quota(client, monkeypat
     assert sum(r.status_code == 429 for r in responses) == 45
     assert enqueue.await_count == 5
     assert len([key for key in pool.data if key.startswith("ai_edit:request:")]) == 5
+
+
+@pytest.mark.asyncio
+async def test_plan_edit_applies_model_aware_token_budget_and_preserves_timeout(monkeypatch):
+    monkeypatch.setenv("AI_EDIT_MODEL", "claude-3-5-sonnet-20241022")
+    monkeypatch.setattr(ai, "get_config", lambda: SimpleNamespace(anthropic_api_key="key"))
+    parsed = plan(summary="Done.")
+    response = SimpleNamespace(
+        stop_reason="end_turn", parsed_output=parsed, usage=SimpleNamespace(input_tokens=1, output_tokens=1)
+    )
+    seen = {}
+    parse = AsyncMock(return_value=response)
+
+    class Client:
+        def __init__(self, **kwargs):
+            seen["timeout"] = kwargs["timeout"]
+            self.beta = SimpleNamespace(messages=SimpleNamespace(parse=parse))
+
+    monkeypatch.setattr("anthropic.AsyncAnthropic", Client)
+    assert await ai.plan_edit("context") is parsed
+    assert parse.await_args.kwargs["max_tokens"] == 8192
+    assert seen["timeout"] == ai.AI_EDIT_TIMEOUT_SECONDS

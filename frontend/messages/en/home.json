@@ -1,9 +1,11 @@
 {
   "sourceParts": {
     "waitingForGemini": "Waiting for Gemini analysis…",
+    "waitingForBatch": "Waiting for AI batch analysis…",
     "planningHighlights": "Finding highlights across the recording…",
     "checkingDuration": "Checking video duration…",
     "verifiedDuration": "Video duration {duration}",
+    "liveCapture": "Live stream · Records two minutes when processing starts",
     "estimatedDuration": "Estimated duration {duration}",
     "checkFailed": "Couldn’t check this video’s duration.",
     "retryCheck": "Retry check",
@@ -70,7 +72,7 @@
   "readyToUpload": "{size} · ready to upload",
   "removeFile": "Remove file",
   "youtubeUrl": "YouTube, Twitch, or Kick URL",
-  "urlPlaceholder": "Paste a YouTube, Twitch, or Kick VOD/clip link",
+  "urlPlaceholder": "Paste a YouTube, Twitch, or Kick video link",
   "uploadFile": "Upload a video file",
   "upload": "Upload",
   "defaultTemplate": "Default",

@@ -114,7 +114,7 @@ export const seoPages: SeoPage[] = [
       {
         question: "Which video sources does SupoClip accept?",
         answer:
-          "YouTube videos, Twitch VODs and clips, Kick VODs and clips, and video files you upload. Live streams aren't supported, so clip the VOD once the stream has ended.",
+          "YouTube videos, Twitch VODs and clips, Kick VODs and clips, and video files you upload. For a YouTube or Twitch livestream, SupoClip records two minutes when processing starts.",
       },
     ],
   },

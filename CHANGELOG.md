@@ -6,6 +6,11 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-22
 
+- **Improved:** Long workflow outlines and topic extraction reuse completed transcript windows on retry, and short AI calls such as studio edits and social captions cap their output budget to the selected model without changing response deadlines. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Long-video transcript analysis can use explicitly selected OpenAI, Claude, OpenRouter, or local Ollama batch processing, saving valid windows when others need retry. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Long-video AI analysis now checks the selected model's limits separately from the work it asks for, records the provider, model, and budget before submitting a paid batch, and resumes the same saved job after a restart instead of submitting it again. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **New:** Paste an active YouTube or Twitch live link to record two minutes when processing starts and make clips from that recording. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Existing clip generations open again and can be published or scheduled from their results page. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** A split recording's batch page shows how many clips each part produced, so you can see the results before opening a part. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Generated clip cards show a Published badge once a clip finishes publishing to a connected account. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **New:** Regenerate one part of a split recording as a new generation. The original clips stay available. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))

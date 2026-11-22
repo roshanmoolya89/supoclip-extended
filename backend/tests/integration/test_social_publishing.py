@@ -74,6 +74,9 @@ async def test_schedule_publish_and_metrics_with_real_repository(
     assert await service.dispatch_scheduled_posts() == []
     published = await service.publish_post(post["id"])
     assert published["status"] == "published"
+    task_posts = await client.get("/social/posts", headers=auth_headers, params={"task_id": payload["task_id"]})
+    assert task_posts.status_code == 200
+    assert task_posts.json()["published_clip_ids"] == [payload["clip_id"]]
     refreshed = await client.post(f"/social/posts/{post['id']}/refresh-metrics", headers=auth_headers)
     assert refreshed.status_code == 200
     assert refreshed.json()["post"]["metrics"]["views"] == 100

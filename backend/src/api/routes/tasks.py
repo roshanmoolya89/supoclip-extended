@@ -26,6 +26,7 @@ import hashlib
 import time
 from ...utils.async_helpers import run_in_thread
 from ... import clip_archive
+from ...ai_batch import pending_batch_job
 
 from ...repositories.generation_allowance_guard import generation_allowance_guard, GenerationAllowanceBusy
 from ...repositories.task_run_guard import task_run_guard, TaskRunBusy
@@ -101,6 +102,7 @@ from ...clip_cleanup import (
 from ...video_utils import VALID_OUTPUT_FORMATS
 from ...admin_auth import require_admin_user, user_is_admin
 from ...source_submission import SourceAttempt
+from ...live_stream import LIVE_CAPTURE_SECONDS
 from ...workflows.contracts import workflow_spec_from_task
 from ...workflows.errors import WorkflowRequestError
 from ...workflows.options import (
@@ -165,9 +167,8 @@ def _duration_unavailable_error(platform: str) -> HTTPException:
             "code": "VIDEO_DURATION_UNAVAILABLE",
             "message": (
                 f"We couldn't verify this {platform} video's length. It may be a "
-                "livestream that's still in progress, which isn't supported yet. "
-                "If it's a finished video, try again shortly; otherwise wait until "
-                "the stream ends and use the completed recording. No minutes were used."
+                "recording that is still in progress. If it is a finished video, try again shortly. "
+                "No minutes were used."
             ),
         },
     )
@@ -191,6 +192,8 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
             raise ValueError("No metadata provider answered")
         if metadata.get("age_restricted"):
             raise YouTubeAgeRestrictedError()
+        if metadata.get("is_live"):
+            metadata = {**metadata, "duration": LIVE_CAPTURE_SECONDS}
         if not has_verified_duration(metadata):
             raise _DurationUnavailable()
         duration = metadata["duration"]
@@ -340,7 +343,7 @@ def _source_processing_limits(config, billing: dict, source_type: str) -> tuple[
 
 _SOURCE_PREFLIGHT_TTL_SECONDS = 120
 _SOURCE_PREFLIGHT_CACHE_TIMEOUT_SECONDS = 0.25
-_SOURCE_PREFLIGHT_METADATA = ("duration", "title", "uploader", "channel", "channelTitle", "provider", "id", "media_url")
+_SOURCE_PREFLIGHT_METADATA = ("duration", "title", "uploader", "channel", "channelTitle", "provider", "id", "media_url", "is_live")
 
 
 async def _probe_task_source(db, user_id: str, url: str, source_type: str, source_limit: int) -> tuple[float, dict]:
@@ -373,13 +376,13 @@ async def _probe_link_source(user_id: str, url: str, source_type: str, source_li
     # Keep results bound to the authenticated user, exact link, and current
     # duration policy. A changed link or limit needs a fresh provider probe.
     digest = hashlib.sha256(json.dumps((user_id, source_type, url.strip(), source_limit)).encode()).hexdigest()
-    key = f"source-preflight:v2:{digest}"
+    key = f"source-preflight:v3:{digest}"
     async with redis.Redis(host=config.redis_host, port=config.redis_port, password=config.redis_password) as cache:
         try:
             cached = json.loads(await asyncio.wait_for(cache.get(key), _SOURCE_PREFLIGHT_CACHE_TIMEOUT_SECONDS) or "{}")
         except (redis.RedisError, TimeoutError, ValueError):
             cached = None
-        if isinstance(cached, dict) and has_verified_duration(cached) and cached["duration"] <= source_limit:
+        if isinstance(cached, dict) and not cached.get("is_live") and has_verified_duration(cached) and cached["duration"] <= source_limit:
             return float(cached["duration"]), cached
 
         if source_type == "youtube":
@@ -388,6 +391,8 @@ async def _probe_link_source(user_id: str, url: str, source_type: str, source_li
             metadata = await _preflight_stream_source(url, source_type, source_limit)
         metadata = {field: metadata[field] for field in _SOURCE_PREFLIGHT_METADATA if field in metadata}
         metadata["resolved_at"] = time.time()
+        if metadata.get("is_live"):
+            return float(metadata["duration"]), metadata
         try:
             await asyncio.wait_for(
                 cache.set(key, json.dumps(metadata), ex=_SOURCE_PREFLIGHT_TTL_SECONDS),
@@ -1175,6 +1180,14 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         source_title = raw_source.get("title") or source_info.get("title") or default_title
         stream_metadata = source_info if source_type in {"twitch", "kick"} else None
         youtube_metadata = source_info if source_type == "youtube" else None
+        live_capture = {}
+        if source_info.get("is_live"):
+            if source_selection or requested_range is not None:
+                raise HTTPException(status_code=422, detail={
+                    "code": "INVALID_SOURCE_RANGE",
+                    "message": "Live streams use a two-minute capture. Remove the time range or split settings.",
+                })
+            live_capture = {"live_capture": {"broadcast_id": str(source_info["id"])}}
 
         # source.start_seconds/end_seconds (API and MCP): one picked part, charged for the part only.
         source_range = None
@@ -1314,6 +1327,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                             "processing_job_id": processing_job_id,
                             "clip_length": clip_length,
                             "enqueued_at": datetime.now(timezone.utc).isoformat(),
+                            **live_capture,
                             **({"source_key": source_key} if source_key else {}),
                             **_stream_resolution_metadata(stream_metadata),
                             **(
@@ -1436,7 +1450,13 @@ async def preflight_task_source(request: Request, db: AsyncSession = Depends(get
     config = get_config()
     billing = await BillingService(db).get_usage_summary(ctx.user_id, team_id=ctx.team_id)
     part_limit, source_limit = _source_processing_limits(config, billing, source_type)
-    duration, _ = await _probe_task_source(db, ctx.user_id, url, source_type, source_limit)
+    duration, metadata = await _probe_task_source(db, ctx.user_id, url, source_type, source_limit)
+    if metadata.get("is_live"):
+        return {
+            **_source_processing_options(config, source_type, duration, part_limit, source_limit, split_allowed=False),
+            "is_live": True,
+            "range_download_capability": "unsupported",
+        }
     return _source_processing_options(config, source_type, duration, part_limit, source_limit, split_allowed=not ctx.team_id)
 
 
@@ -1467,12 +1487,12 @@ async def cancel_task_batch(batch_id: str, request: Request, db: AsyncSession = 
             except redis.RedisError:
                 logger.warning("Batch %s cancelled in PostgreSQL; Redis signalling unavailable", batch_id)
         batch_source = await task_batch_repository.get_batch_source(db, batch_id)
-        pending_job = ((batch_source or {}).get("highlight_plan") or {}).get("gemini_batch")
+        pending_job = pending_batch_job((batch_source or {}).get("highlight_plan"))
         if pending_job:
-            from ...services.gemini_highlight_batch import cancel_gemini_highlights
+            from ...ai_batch import cancel_highlight_batch
 
             await db.commit()
-            await cancel_gemini_highlights(pending_job, config.google_api_key)
+            await cancel_highlight_batch(pending_job, config)
     return await task_batch_repository.get_batch(db, user_id, batch_id)
 
 
