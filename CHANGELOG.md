@@ -17,6 +17,10 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **Fixed:** Local Docker builds exclude generated browser test and Next.js files so old test runs no longer stall the first page load. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Docker worker health checks read the Redis heartbeat without loading job handlers. Self-hosted installs can also set a CPU limit for the frontend container. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 
+## 2026-11-22
+
+- **Improved:** Replace mention placeholders for all selected clips and accounts at once in the Review & Publish Clips window. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
 ## 2026-11-21
 
 - **Improved:** The site footer now shows SupoClip's full operating company imprint, including its registered address and contact phone number. ([#547](https://github.com/FujiwaraChoki/supoclip/pull/547))

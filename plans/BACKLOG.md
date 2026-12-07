@@ -28,6 +28,7 @@ Resume from the first open item under **In Progress**, then take **Next Up** in 
 
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
+| 2026-11-22 | Batch placeholder replacement | [Archived plan](archive/batch-placeholder-replacement.md) | Added one replacement field per unresolved mention token in Review & Publish Clips, applying values across selected rows. Verification was not run. |
 | 2026-11-22 | Live clipping Phase 1: Investigation & diagnostics | [Active plan](active/live-stream-capture.md) | Established yt-dlp/FFmpeg baseline, diagnosed Twitch failure, implemented continuous stderr drain, sanitized diagnostics, SSRF egress validation, bounded resolver, and media normalization. [Phase 1 Results](active/live-stream-capture-phase1-results.md) |
 | 2026-11-22 | YouTube rate-limit recovery | [Archived plan](archive/youtube-rate-limit-retry.md) | Verified shared cooldown and deferred retries. The retried local batch reached completion with its saved highlight plan. |
 | 2026-11-22 | Upstream merge | [Archived plan](archive/merge-upstream-2026-11-21.md) | Git history confirms the merge. Local YouTube OAuth verification is a separate follow-up. |

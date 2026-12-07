@@ -47,6 +47,7 @@ import {
 } from "@/lib/social";
 import {
   findPlaceholders,
+  PLACEHOLDER_RE,
   type ClipSocialContent,
 } from "@/lib/campaigns";
 import type { WallClip } from "@/components/app/clip-wall";
@@ -131,6 +132,7 @@ export function MatrixReviewDialog({
     Record<string, { status: "accepted" | "failed"; message?: string }>
   >({});
   const [error, setError] = useState<string | null>(null);
+  const [placeholderValues, setPlaceholderValues] = useState<Record<string, string>>({});
 
   // Initialize selected accounts when opened
   useEffect(() => {
@@ -277,6 +279,40 @@ export function MatrixReviewDialog({
     }
     return keys;
   }, [clips, selectedAccountIds]);
+
+  const batchPlaceholders = useMemo(() => {
+    const found = new Set<string>();
+    for (const key of matrixKeys) {
+      const row = rows[key];
+      if (!row) continue;
+      findPlaceholders(`${row.title} ${row.caption}`).forEach((placeholder) => found.add(placeholder));
+    }
+    return [...found].sort();
+  }, [matrixKeys, rows]);
+
+  const applyPlaceholderValues = () => {
+    const replacements = Object.entries(placeholderValues).filter(([, value]) => value.trim());
+    if (replacements.length === 0) return;
+    setRows((prev) => {
+      const next = { ...prev };
+      for (const key of matrixKeys) {
+        const row = next[key];
+        if (!row) continue;
+        let title = row.title;
+        let caption = row.caption;
+        for (const [placeholder, value] of replacements) {
+          const normalized = placeholder.replace(/\s+/g, "");
+          const replace = (text: string) => text.replace(PLACEHOLDER_RE, (match) =>
+            match.replace(/\s+/g, "") === normalized ? value.trim() : match,
+          );
+          title = replace(title);
+          caption = replace(caption);
+        }
+        next[key] = { ...row, title, caption, userEdited: true };
+      }
+      return next;
+    });
+  };
 
   // Validation
   const validationIssues = useMemo(() => {
@@ -447,6 +483,32 @@ export function MatrixReviewDialog({
               <AlertCircle className="size-4" />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
+          )}
+
+          {batchPlaceholders.length > 0 && selectedAccountIds.length > 0 && (
+            <section aria-label={t("batchPlaceholderTitle")} className="rounded-xl border bg-muted/30 p-4 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold">{t("batchPlaceholderTitle")}</h3>
+                <p className="text-xs text-muted-foreground">{t("batchPlaceholderDescription")}</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {batchPlaceholders.map((placeholder) => (
+                  <div key={placeholder} className="space-y-1">
+                    <Label htmlFor={`batch-${placeholder}`} className="text-xs">{placeholder}</Label>
+                    <Input
+                      id={`batch-${placeholder}`}
+                      value={placeholderValues[placeholder] ?? ""}
+                      disabled={isSubmitting}
+                      placeholder={t("batchPlaceholderValue")}
+                      onChange={(event) => setPlaceholderValues((prev) => ({ ...prev, [placeholder]: event.target.value }))}
+                    />
+                  </div>
+                ))}
+              </div>
+              <Button type="button" size="sm" variant="secondary" disabled={isSubmitting || !batchPlaceholders.some((item) => placeholderValues[item]?.trim())} onClick={applyPlaceholderValues}>
+                {t("applyPlaceholders")}
+              </Button>
+            </section>
           )}
 
           {selectedAccountIds.length === 0 ? (

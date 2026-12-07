@@ -1,5 +1,12 @@
 # Current Session State & Handoff Index
 
+## Completed — Batch placeholder replacement (2026-11-22)
+
+- **Work Completed**: Added a batch-level replacement panel in Review & Publish Clips. It finds mention placeholders across selected clip/account rows and applies each entered value to all matching occurrences in titles and captions. Added English, German, and Spanish copy, a changelog entry, and archived the plan.
+- **Priority Note**: The existing dirty working tree contains unrelated live-capture changes; preserve them.
+- **Next Task to Handle**: Phase 2A of [live YouTube and Twitch clipping](active/live-stream-capture.md) — implement additive database schema, capability gates, and `live_session_repository.py`.
+- **Handoff Checklist**: Tests and lint were not run. Review the focused dialog behavior and run the repository's requested checks before merging. Working tree also includes pre-existing changes to live-capture files.
+
 ## Current execution order
 
 1. **Live YouTube and Twitch clipping** — [implementation plan](active/live-stream-capture.md) and [execution contract](active/live-stream-capture-execution.md). Phase 1 (1A baseline, 1B dynamic transport fixtures/diagnostics, 1D operating results recorded in [Phase 1 Results](active/live-stream-capture-phase1-results.md)) is complete. Ready for Phase 2A (additive schema, capability gates, and repository).
