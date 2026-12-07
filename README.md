@@ -4,11 +4,11 @@
   </a>
 </p>
 
-<h3 align="center">Fuck OpusClip.</h3>
+# SupoClip Extended
 
-<p align="center">
-  ... because good video clips shouldn't come with ugly watermarks or platform lock-in.
-</p>
+The original [SupoClip](https://github.com/FujiwaraChoki/supoclip) was created by Sami Hindi (FujiwaraChoki) and developed with the help of its contributors.
+
+**Roshan Moolya** maintains this custom edition. He adapted SupoClip for his own server so he can process long recordings in batches, create campaigns with shared clip and caption settings, and automatically publish clips to connected social accounts.
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-SupoClip_Noncommercial-blue.svg" alt="SupoClip Noncommercial Source License" /></a>
@@ -76,8 +76,8 @@ SupoClip gives you the same core pipeline without the leash:
 You need Docker, an [AssemblyAI](https://www.assemblyai.com/) API key for transcription, and one LLM provider key (Google, OpenAI, Anthropic, or a local Ollama).
 
 ```bash
-git clone https://github.com/FujiwaraChoki/supoclip.git
-cd supoclip
+git clone https://github.com/roshanmoolya89/supoclip-extended.git
+cd supoclip-extended
 ```
 
 Create a `.env` in the root with your keys:
