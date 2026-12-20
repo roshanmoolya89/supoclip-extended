@@ -13,8 +13,19 @@ export function transcriptArchivePath(taskApiUrl: string, taskId: string): strin
   return `${taskApiUrl}/${encodeURIComponent(taskId)}/transcripts/zip`;
 }
 
-export function campaignArchivePath(taskApiUrl: string, taskId: string): string {
-  return `${taskApiUrl}/${encodeURIComponent(taskId)}/campaign-export/zip`;
+export type CampaignExportStructure = "nested" | "grouped" | "flat";
+
+export function campaignArchivePath(
+  taskApiUrl: string,
+  taskId: string,
+  options?: { structure?: CampaignExportStructure; folderName?: string },
+): string {
+  const base = `${taskApiUrl}/${encodeURIComponent(taskId)}/campaign-export/zip`;
+  if (!options?.structure && !options?.folderName) return base;
+  const params = new URLSearchParams();
+  if (options.structure) params.set("structure", options.structure);
+  if (options.folderName?.trim()) params.set("folder_name", options.folderName.trim());
+  return `${base}?${params.toString()}`;
 }
 
 /**
@@ -96,6 +107,8 @@ export async function downloadAllTranscripts({
 export async function downloadCampaignArchive({
   taskApiUrl,
   taskId,
+  structure,
+  folderName,
   readError,
   fallbackMessage,
   request = fetch,
@@ -103,13 +116,21 @@ export async function downloadCampaignArchive({
 }: {
   taskApiUrl: string;
   taskId: string;
+  structure?: CampaignExportStructure;
+  folderName?: string;
   readError: (response: Response) => Promise<string>;
   fallbackMessage: string;
   request?: typeof fetch;
   trigger?: (href: string, filename: string) => void;
 }): Promise<ClipArchivePreflight & { hasCampaignContent?: boolean; totalBytes?: number }> {
-  const path = campaignArchivePath(taskApiUrl, taskId);
-  const response = await request(`${path}/preflight`, { cache: "no-store" });
+  const base = `${taskApiUrl}/${encodeURIComponent(taskId)}/campaign-export/zip`;
+  const params = new URLSearchParams();
+  if (structure) params.set("structure", structure);
+  if (folderName?.trim()) params.set("folder_name", folderName.trim());
+  const qs = params.toString();
+  const path = qs ? `${base}?${qs}` : base;
+  const preflightUrl = qs ? `${base}/preflight?${qs}` : `${base}/preflight`;
+  const response = await request(preflightUrl, { cache: "no-store" });
   if (!response.ok) throw new Error(await readError(response));
   let payload: unknown;
   try {

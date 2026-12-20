@@ -102,6 +102,7 @@
     "framing": "MISFITZ frame"
   },
   "campaignRules": {
+    "active": "{name} campaign active",
     "label": "Caption campaign",
     "none": "No campaign",
     "description": "Reusable caption, hashtag and mention rules from Settings → Campaigns, applied to this video's post content.",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "Additional instructions for this video (optional)",
     "chip": "Instructions",
     "remove": "Remove instructions",
     "counter": "{used}/{max}",

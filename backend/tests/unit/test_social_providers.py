@@ -1006,3 +1006,26 @@ def test_validate_instagram_video_valid_passes(tmp_path, monkeypatch):
     monkeypatch.setattr("src.social.instagram.ffprobe_video_size", lambda _: (1080, 1920))
     # Should complete without raising
     validate_instagram_video(str(video))
+
+
+def test_youtube_planner_uploads_private_and_rejects_late_jobs(clip_file):
+    from datetime import datetime, timedelta, timezone
+    from src.social.base import PublishRequest
+
+    session = FakeSession({
+        ("POST", "upload/youtube/v3/videos"): FakeResponse(
+            200, {}, headers={"Location": "https://upload.example/session"}
+        ),
+        ("PUT", "upload.example/session"): FakeResponse(200, {"id": "video"}),
+    })
+    provider = YouTubeProvider(_config(), session=session)
+    when = datetime.now(timezone.utc) + timedelta(days=1)
+    request = PublishRequest(clip_file, "Demo", "", [], "public", publish_at=when)
+    provider.publish("token", request)
+    status = session.calls[0][2]["json"]["status"]
+    assert status["privacyStatus"] == "private"
+    assert status["publishAt"] == when.isoformat()
+    request.publish_at = when - timedelta(days=2)
+    with pytest.raises(SocialProviderError, match="expired"):
+        provider.publish("token", request)
+    assert len(session.calls) == 2

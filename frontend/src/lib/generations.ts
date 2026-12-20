@@ -5,6 +5,7 @@ export interface GenerationSummary extends WorkflowSummaryFields {
   user_id: string;
   source_id: string;
   source_title: string;
+  campaign_id?: string | null;
   batch_id?: string | null;
   part_index?: number | null;
   source_type: string;

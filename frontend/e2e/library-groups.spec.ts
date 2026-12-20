@@ -5,7 +5,7 @@ const common = {
   updated_at: "2026-10-16T10:00:00Z",
 };
 const tasks = [
-  { ...common, id: "new-cut", source_id: "new-source", source_title: "Podcast (recut)", source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", created_at: "2026-10-16T10:00:00Z" },
+  { ...common, id: "new-cut", campaign_id: "launch", source_id: "new-source", source_title: "Podcast (recut)", source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", created_at: "2026-10-16T10:00:00Z" },
   { ...common, id: "standup", source_id: "standup-source", source_title: "Weekly standup", source_url: "https://youtu.be/abcdefghijk", created_at: "2026-10-15T10:00:00Z" },
   { ...common, id: "old-cut", source_id: "old-source", source_title: "Podcast", source_url: "https://youtu.be/dQw4w9WgXcQ", created_at: "2026-10-14T10:00:00Z" },
 ];
@@ -21,6 +21,9 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "
     await page.route("**/api/tasks/billing-summary", route => route.fulfill({ json: { monetization_enabled: false } }));
     await page.route("**/api/announcements**", route => route.fulfill({ json: { announcements: [] } }));
     await page.route("**/i.ytimg.com/**", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#374151"/></svg>' }));
+    await page.route("**/api/campaigns", route => route.fulfill({ json: { campaigns: [
+      { id: "launch", name: "Product launch" }, { id: "unused", name: "Next season" },
+    ] } }));
     await page.goto("/list");
     await expect(page.getByRole("link", { name: /Podcast \(recut\)/ })).toBeVisible();
     await page.getByRole("checkbox", { name: "Select Podcast (recut)", exact: true }).check();
@@ -31,6 +34,15 @@ for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "
     if (process.env.CAPTURE_LIBRARY_SCREENSHOTS) {
       await page.screenshot({ path: `../docs/screenshots/library-video-groups-${viewport.name}.png`, fullPage: true });
     }
+    const category = page.getByRole("combobox", { name: "Filter by category" });
+    await expect(category).toBeInViewport();
+    await expect(category.locator("option")).toHaveText(["All categories", "Next season", "Product launch", "Uncategorized"]);
+    await category.selectOption("launch");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Podcast (recut)"]);
+    await expect(page.locator('a[href^="/tasks/"]')).toHaveCount(1);
+    await category.selectOption("none");
+    await expect(page.locator('a[href^="/tasks/"]')).toHaveCount(2);
+    await category.selectOption("");
     await page.getByPlaceholder("Search by title").fill("standup");
     await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Weekly standup"]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

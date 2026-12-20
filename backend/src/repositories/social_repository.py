@@ -45,7 +45,7 @@ _ACCOUNT_PUBLIC_COLUMNS = """
 
 _POST_COLUMNS = """
     p.id, p.user_id, p.team_id, p.task_id, p.clip_id, p.social_account_id, p.provider,
-    p.campaign_id, p.status, p.scheduled_for, p.title, p.caption, p.hashtags,
+    p.campaign_id, p.status, p.youtube_native, p.scheduled_for, p.title, p.caption, p.hashtags,
     p.privacy_level,
     p.media_token, p.media_token_expires_at, p.source_file_path,
     p.pending_handle, p.external_post_id, p.external_url, p.error_message, p.attempts,
@@ -475,6 +475,7 @@ class SocialRepository:
         provider: str,
         status: str,
         scheduled_for: Optional[datetime],
+        youtube_native: bool = False,
         title: Optional[str],
         caption: Optional[str],
         hashtags: List[str],
@@ -491,7 +492,7 @@ class SocialRepository:
                 """
                 INSERT INTO social_posts (
                     id, user_id, team_id, task_id, clip_id, social_account_id, provider,
-                    campaign_id, status,
+                    campaign_id, status, youtube_native,
                     scheduled_for, title, caption, hashtags, privacy_level, media_token,
                     source_file_path, hook_type, hook_title, virality_score, hook_score,
                     engagement_score, value_score, shareability_score, clip_duration,
@@ -499,7 +500,7 @@ class SocialRepository:
                 )
                 VALUES (
                     :id, :user_id, :team_id, :task_id, :clip_id, :social_account_id, :provider,
-                    :campaign_id, :status,
+                    :campaign_id, :status, :youtube_native,
                     :scheduled_for, :title, :caption, :hashtags, :privacy_level, :media_token,
                     :source_file_path, :hook_type, :hook_title, :virality_score, :hook_score,
                     :engagement_score, :value_score, :shareability_score, :clip_duration,
@@ -518,6 +519,7 @@ class SocialRepository:
                 "campaign_id": campaign_id or clip_snapshot.get("campaign_id"),
                 "status": status,
                 "scheduled_for": scheduled_for,
+                "youtube_native": youtube_native,
                 "title": title,
                 "caption": caption,
                 "hashtags": list(hashtags or []),
@@ -613,7 +615,9 @@ class SocialRepository:
         if clip_id:
             clauses.append("p.clip_id = :clip_id")
             params["clip_id"] = clip_id
-        if status:
+        if status == "upcoming":
+            clauses.append("(p.status = 'scheduled' OR (p.status = 'youtube_scheduled' AND p.scheduled_for > NOW()))")
+        elif status:
             clauses.append("p.status = :status")
             params["status"] = status
         result = await db.execute(
@@ -901,7 +905,7 @@ class SocialRepository:
                 UPDATE social_posts
                 SET status = 'queued',
                     error_message = NULL,
-                    scheduled_for = NULL,
+                    scheduled_for = CASE WHEN youtube_native THEN scheduled_for END,
                     media_token = COALESCE(media_token, :media_token),
                     updated_at = NOW()
                 WHERE id = :id AND {scope}
@@ -1002,7 +1006,7 @@ class SocialRepository:
                 FROM social_posts p
                 LEFT JOIN social_accounts a ON a.id = p.social_account_id
                 WHERE p.social_account_id = :social_account_id
-                  AND p.status IN ('scheduled', 'queued', 'publishing')
+                  AND p.status IN ('scheduled', 'queued', 'publishing', 'youtube_scheduled')
                   AND p.scheduled_for IS NOT NULL
                   AND p.scheduled_for > :start_time
                   AND p.scheduled_for < :end_time
@@ -1189,6 +1193,7 @@ class SocialRepository:
             "provider": row.provider,
             "status": row.status,
             "scheduled_for": _iso(row.scheduled_for),
+            "youtube_native": row.youtube_native,
             "title": row.title,
             "caption": row.caption,
             "hashtags": list(row.hashtags or []),

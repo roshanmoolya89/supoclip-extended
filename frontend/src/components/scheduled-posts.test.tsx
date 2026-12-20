@@ -35,7 +35,7 @@ it("lists scheduled posts soonest first and links each to its clip", async () =>
   const links = await screen.findAllByRole("link", { name: /clip$/ });
   expect(links.map((link) => link.textContent)).toEqual(["Soon clip", "Later clip"]);
   expect(links[0]).toHaveAttribute("href", "/tasks/task-a");
-  expect(fetch).toHaveBeenCalledWith("/api/social/posts?status=scheduled&limit=200", { cache: "no-store" });
+  expect(fetch).toHaveBeenCalledWith("/api/social/posts?status=upcoming&limit=200", { cache: "no-store" });
 });
 
 it("shows an empty state when nothing is scheduled", async () => {

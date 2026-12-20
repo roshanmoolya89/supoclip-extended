@@ -4,6 +4,27 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-19
+
+- **New:** Added an Export panel in the sidebar that lists completed library videos with their title, clip count, and campaign, lets you choose a ZIP folder structure (folder per video, videos & docs, or flat main folder), and packages each export with a dedicated hashtag sheet and a brief & rules document in the main folder. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Added a direct Publish all button on completed task pages and reorganized the multi-publish dialog into a clear Accounts → Timing → Review copy flow with an improved Upload Planner preview, sequence badges, collapsible time adjustments, and a one-click Set all to Public action. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-12-18
+
+- **Fixed:** Upload Planner now queues YouTube videos as private so an older worker cannot publish them early. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+- **New:** Save YouTube upload presets, arrange clips across time slots and days, and upload in advance so YouTube handles publication. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-12-17
+
+- **Fixed:** Multi-account and batch publishing now show saved captions and hashtags even when the selected platform has no draft of its own. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
+## 2026-12-16
+
+- **New:** Filter the Library by saved campaign or choose Uncategorized. Search, status filters, and both Library views work within the selected category. Select all now includes only visible results. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Improved:** Selecting a campaign shows an optional field for this video's instructions. You can add up to 500 characters without shortening the saved campaign rules. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+- **Fixed:** Campaigns, Social, and Analytics tabs reappear automatically after a temporary connection failure when publishing is enabled. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
 ## 2026-11-22
 
 - **Improved:** Long workflow outlines and topic extraction reuse completed transcript windows on retry, and short AI calls such as studio edits and social captions cap their output budget to the selected model without changing response deadlines. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
@@ -16,9 +37,6 @@ Add a line here when a pull request changes something a user can see. Use **New*
 - **New:** Regenerate one part of a split recording as a new generation. The original clips stay available. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Fixed:** Local Docker builds exclude generated browser test and Next.js files so old test runs no longer stall the first page load. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 - **Improved:** Docker worker health checks read the Redis heartbeat without loading job handlers. Self-hosted installs can also set a CPU limit for the frontend container. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
-
-## 2026-11-22
-
 - **Improved:** Replace mention placeholders for all selected clips and accounts at once in the Review & Publish Clips window. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
 
 ## 2026-11-21

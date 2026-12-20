@@ -1,0 +1,11 @@
+services:
+  backend:
+    ports: !override
+      - "127.0.0.1:18000:8000"
+    environment: &local-network
+      HTTPS_PROXY: http://http.docker.internal:3128
+      NO_PROXY: localhost,127.0.0.1,backend,worker,ai-worker,postgres,redis,frontend,host.docker.internal
+  worker:
+    environment: *local-network
+  ai-worker:
+    environment: *local-network

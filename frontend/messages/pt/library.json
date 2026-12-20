@@ -52,6 +52,9 @@
     "active": "Em andamento",
     "attention": "Precisam de atenção"
   },
+  "categoryLabel": "Filtrar por categoria",
+  "allCategories": "Todas as categorias",
+  "uncategorized": "Sem categoria",
   "sortLabel": "Ordenar gerações",
   "sort": {
     "newest": "Mais recentes",

@@ -102,6 +102,7 @@
     "framing": "MISFITZ-Rahmen"
   },
   "campaignRules": {
+    "active": "Aktive Kampagne · {name}",
     "label": "Text-Kampagne",
     "none": "Keine Kampagne",
     "description": "Wiederverwendbare Regeln für Untertitel, Hashtags und Erwähnungen aus Einstellungen → Kampagnen, angewendet auf die Beitragsinhalte dieses Videos.",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "Zusätzliche Anweisungen für dieses Video (optional)",
     "chip": "Anweisungen",
     "remove": "Anweisungen entfernen",
     "counter": "{used}/{max}",

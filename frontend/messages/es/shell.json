@@ -2,6 +2,7 @@
   "nav": {
     "create": "Crear",
     "library": "Biblioteca",
+    "export": "Exportar",
     "social": "Redes",
     "analytics": "Analíticas",
     "agents": "Agentes y API",

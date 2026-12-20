@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { GenerationCard } from "@/components/app/generation-card";
 import { fetchGenerations, type GenerationSummary } from "@/lib/generations";
+import type { Campaign } from "@/lib/campaigns";
 import { groupByOriginalVideo, type LibrarySort } from "@/lib/library-groups";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -35,6 +36,7 @@ import { useSession } from "@/lib/auth-client";
 import { formatSupportMessage, parseApiError } from "@/lib/api-error";
 import { cn } from "@/lib/utils";
 import {
+  ChevronDown,
   PlayCircle,
   Plus,
   Search,
@@ -75,6 +77,8 @@ export default function ListPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "ready" | "active" | "attention">("all");
   const [sort, setSort] = useState<LibrarySort>("newest");
+  const [category, setCategory] = useState("");
+  const [campaigns, setCampaigns] = useState<Pick<Campaign, "id" | "name">[]>([]);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -88,6 +92,23 @@ export default function ListPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setCategory("");
+    setCampaigns([]);
+    if (session?.user?.id) {
+      void fetch("/api/campaigns", { cache: "no-store", signal: controller.signal })
+        .then((response) => response.ok ? response.json() : null)
+        .then((data) => {
+          if (!controller.signal.aborted && Array.isArray(data?.campaigns)) {
+            setCampaigns([...data.campaigns].sort((a: Campaign, b: Campaign) => a.name.localeCompare(b.name)));
+          }
+        })
+        .catch(() => { /* Keep the library usable if campaigns are unavailable. */ });
+    }
+    return () => controller.abort();
+  }, [session?.user?.id]);
 
   useEffect(() => {
     const loadTasks = async () => {
@@ -141,18 +162,29 @@ export default function ListPage() {
     return () => { stopped = true; clearTimeout(timer); window.removeEventListener("focus", onFocus); };
   }, [session?.user?.id, hasActiveTasks, refreshTasks]);
 
-  const selectedTasks = tasks.filter((task) => selectedTaskIds.includes(task.id));
+  const query = search.trim().toLowerCase();
+  const matchingTasks = tasks.filter((task) => {
+    if (category && (task.campaign_id ?? "none") !== category) return false;
+    return !query || task.source_title.toLowerCase().includes(query);
+  });
+  const visibleTasks = matchingTasks.filter((task) => {
+    if (filter === "ready") return task.status === "completed";
+    if (filter === "active") return ACTIVE_TASK_STATUSES.includes(task.status);
+    if (filter === "attention") return RETRYABLE_TASK_STATUSES.includes(task.status);
+    return true;
+  });
+  const selectedTasks = visibleTasks.filter((task) => selectedTaskIds.includes(task.id));
   const selectedCount = selectedTasks.length;
-  const completedCount = tasks.filter((task) => task.status === "completed").length;
-  const activeCount = tasks.filter((task) => ACTIVE_TASK_STATUSES.includes(task.status)).length;
-  const attentionCount = tasks.filter((task) => RETRYABLE_TASK_STATUSES.includes(task.status)).length;
+  const completedCount = matchingTasks.filter((task) => task.status === "completed").length;
+  const activeCount = matchingTasks.filter((task) => ACTIVE_TASK_STATUSES.includes(task.status)).length;
+  const attentionCount = matchingTasks.filter((task) => RETRYABLE_TASK_STATUSES.includes(task.status)).length;
   const cancelableCount = selectedTasks.filter((task) =>
     ACTIVE_TASK_STATUSES.includes(task.status),
   ).length;
   const retryableCount = selectedTasks.filter((task) =>
     RETRYABLE_TASK_STATUSES.includes(task.status),
   ).length;
-  const allVisibleSelected = tasks.length > 0 && tasks.every((task) => selectedTaskIds.includes(task.id));
+  const allVisibleSelected = visibleTasks.length > 0 && selectedCount === visibleTasks.length;
   const someSelected = selectedCount > 0 && !allVisibleSelected;
 
   const handleToggleTask = (taskId: string) => {
@@ -171,7 +203,7 @@ export default function ListPage() {
       setSelectedTaskIds([]);
       return;
     }
-    setSelectedTaskIds(tasks.map((task) => task.id));
+    setSelectedTaskIds(visibleTasks.map((task) => task.id));
   };
 
   const runBatchAction = async (
@@ -281,7 +313,7 @@ export default function ListPage() {
   };
 
   const handleDeleteSelected = async () => {
-    const targetTaskIds = [...selectedTaskIds];
+    const targetTaskIds = selectedTasks.map((task) => task.id);
 
     await runBatchAction(
       "delete",
@@ -324,16 +356,8 @@ export default function ListPage() {
 
   /* ── Main render ──────────────────────────────────────────── */
 
-  const query = search.trim().toLowerCase();
-  const visibleTasks = tasks.filter((task) => {
-    if (query && !task.source_title.toLowerCase().includes(query)) return false;
-    if (filter === "ready") return task.status === "completed";
-    if (filter === "active") return ACTIVE_TASK_STATUSES.includes(task.status);
-    if (filter === "attention") return RETRYABLE_TASK_STATUSES.includes(task.status);
-    return true;
-  });
   const filters: { id: typeof filter; label: string; count: number }[] = [
-    { id: "all", label: t("filters.all"), count: tasks.length },
+    { id: "all", label: t("filters.all"), count: matchingTasks.length },
     { id: "ready", label: t("filters.ready"), count: completedCount },
     { id: "active", label: t("filters.active"), count: activeCount },
     { id: "attention", label: t("filters.attention"), count: attentionCount },
@@ -383,8 +407,8 @@ export default function ListPage() {
       </div>
 
       {!isLoading && !error && tasks.length > 0 && (
-        <div className="scrollbar-none -mx-4 mt-6 flex items-center gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-          <div className="flex shrink-0 items-center gap-1.5" role="tablist" aria-label={t("filterLabel")}>
+        <div className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-3">
+          <div className="scrollbar-none flex max-w-full items-center gap-1.5 overflow-x-auto" role="tablist" aria-label={t("filterLabel")}>
             {filters.map((item) => (
               <button
                 key={item.id}
@@ -397,39 +421,59 @@ export default function ListPage() {
                   filter === item.id ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground hover:text-foreground",
                 )}
               >
-                {item.label}
+                {item.label}{" "}
                 <span className={cn("tabular-nums", filter === item.id ? "opacity-70" : "opacity-60")}>{item.count}</span>
               </button>
             ))}
           </div>
-          <div className="ml-auto inline-flex shrink-0 rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
-            {(["newest", "video"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={sort === value}
-                onClick={() => setSort(value)}
-                className={cn(
-                  "h-7 rounded-md px-3 text-xs font-medium transition-colors",
-                  sort === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-                )}
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none">
+              <select
+                aria-label={t("categoryLabel")}
+                value={category}
+                onChange={(event) => {
+                  setCategory(event.target.value);
+                  setSelectedTaskIds([]);
+                }}
+                className="h-8 w-full cursor-pointer appearance-none truncate rounded-lg border bg-background pl-3 pr-8 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring"
               >
-                {t(`sort.${value}`)}
-              </button>
-            ))}
-          </div>
-          <div className="hidden items-center gap-2 pl-4 sm:flex">
-            <Checkbox
-              id="select-all"
-              checked={allVisibleSelected ? true : someSelected ? "indeterminate" : false}
-              onCheckedChange={handleToggleAllVisible}
-              disabled={activeBatchAction !== null}
-              aria-label={t("selectAllGenerations")}
-            />
-            <label htmlFor="select-all" className="text-xs text-muted-foreground">
-              {selectedCount > 0 ? t("selectedOf", { selected: selectedCount, total: tasks.length }) : t("selectAll")}
-            </label>
+                <option value="">{t("allCategories")}</option>
+                {campaigns.map((campaign) => (
+                  <option key={campaign.id} value={campaign.id}>{campaign.name}</option>
+                ))}
+                <option value="none">{t("uncategorized")}</option>
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            </div>
+            <div className="inline-flex shrink-0 rounded-lg border bg-background p-0.5" role="tablist" aria-label={t("sortLabel")}>
+              {(["newest", "video"] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={sort === value}
+                  onClick={() => setSort(value)}
+                  className={cn(
+                    "h-7 rounded-md px-3 text-xs font-medium transition-colors",
+                    sort === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t(`sort.${value}`)}
+                </button>
+              ))}
+            </div>
+            <div className="hidden items-center gap-2 pl-4 sm:flex">
+              <Checkbox
+                id="select-all"
+                checked={allVisibleSelected ? true : someSelected ? "indeterminate" : false}
+                onCheckedChange={handleToggleAllVisible}
+                disabled={activeBatchAction !== null || !visibleTasks.length}
+                aria-label={t("selectAllGenerations")}
+              />
+              <label htmlFor="select-all" className="text-xs text-muted-foreground">
+                {selectedCount > 0 ? t("selectedOf", { selected: selectedCount, total: visibleTasks.length }) : t("selectAll")}
+              </label>
+            </div>
           </div>
         </div>
       )}

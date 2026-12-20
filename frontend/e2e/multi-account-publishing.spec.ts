@@ -31,6 +31,7 @@ for (const width of [390, 1280]) {
   test(`publishes to YouTube and TikTok from account selectors at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await mockClip(page);
+    await page.route("**/api/tasks/one/social-content**", route => route.fulfill({ json: { content: [] } }));
     const submitted: Record<string, unknown>[] = [];
     await page.route("**/api/social/posts**", async route => {
       if (route.request().method() === "POST") {
@@ -74,6 +75,9 @@ for (const width of [390, 1280]) {
   test(`private TikTok account cannot select public at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await mockClip(page);
+    await page.route("**/api/tasks/one/social-content**", route => route.fulfill({ json: { content: [
+      { clip_id: "clip-1", provider: "tiktok", caption: "Keep your desk clear", hashtags: ["workspace", "focus"] },
+    ] } }));
     await page.route("**/api/social/connections/*/publishing-options", route => route.fulfill({ json: { privacy_levels: ["private"] } }));
     await page.route("**/api/social/posts**", route => route.fulfill({ json: { posts: [] } }));
     await page.goto("/tasks/one");
@@ -82,6 +86,8 @@ for (const width of [390, 1280]) {
     const dialog = page.getByRole("dialog", { name: "Publish clip 1", exact: true });
     await dialog.getByRole("checkbox", { name: "TikTok · DevBySami" }).check();
     await dialog.getByRole("checkbox", { name: "YouTube Shorts · DevBySami" }).uncheck();
+    await expect(dialog.getByLabel("Caption", { exact: true })).toHaveValue("Keep your desk clear");
+    await expect(dialog.getByLabel("Hashtags", { exact: true })).toHaveValue("workspace, focus");
     const visibility = dialog.getByLabel("Visibility", { exact: true });
     await expect(visibility).toBeEnabled();
     await expect(visibility).toHaveText("Choose visibility");
@@ -94,3 +100,42 @@ for (const width of [390, 1280]) {
     await dialog.screenshot({ path: `test-results/tiktok-private-options-${width}.png` });
   });
 }
+
+test("Upload Planner saves a preset and sends reordered YouTube times", async ({ page }) => {
+  await mockClip(page);
+  await page.setViewportSize({ width: 1280, height: 1080 });
+  let saved: unknown[] = [];
+  await page.route("**/api/upload-presets", async route => {
+    if (route.request().method() === "PUT") saved = route.request().postDataJSON();
+    await route.fulfill({ json: saved });
+  });
+  await page.goto("/settings/upload-planner");
+  await page.getByRole("button", { name: "New preset" }).click();
+  await page.getByLabel("Preset name").fill("Daily");
+  await page.getByLabel("Time zone").fill("UTC");
+  await page.getByRole("button", { name: "Save preset" }).click();
+  await expect(page.getByText("Changes saved.")).toBeVisible();
+  const clips = [1,2,3,4].map(i => ({
+    id: "clip-" + i, filename: "clip.mp4", clip_order: i, duration: 12,
+    text: "Clip " + i, hook_title: "Demo " + i, video_url: "/tasks/one/clips/clip-1/file",
+  }));
+  await page.route("**/api/tasks/one/clips", route => route.fulfill({ json: { clips } }));
+  await page.route("**/api/tasks/one/social-content**", route => route.fulfill({ json: { content: [] } }));
+  await page.route("**/api/social/posts**", route => route.fulfill({ json: { posts: [], accepted: [{clip_id:"clip-1",social_account_id:"youtube-1"}], failed: [] } }));
+  await page.goto("/tasks/one");
+  await page.getByRole("checkbox", { name: "Select Demo 1" }).check();
+  await page.getByRole("checkbox", { name: "Select all" }).check();
+  await page.getByRole("button", { name: "Publish 4 selected" }).click();
+  await page.getByRole("button", { name: "Upload Planner" }).click();
+  await page.getByLabel("Upload Planner").selectOption("Daily");
+  await expect(page.getByText("Morning · 2")).toBeVisible();
+  const cards = page.locator('[draggable="true"]').filter({ hasText: "Demo" });
+  await expect(cards).toHaveCount(4);
+  await cards.nth(1).scrollIntoViewIfNeeded();
+  await cards.first().dragTo(cards.nth(1));
+  await expect(cards.first()).toContainText("Demo 2");
+  const request = page.waitForRequest("**/api/social/posts/batch");
+  await page.getByRole("button", { name: "Schedule on YouTube" }).click();
+  const posts = (await request).postDataJSON().posts;
+  expect(posts.map((p: {scheduled_for: string}) => p.scheduled_for.slice(11,16))).toEqual(["08:30","08:00","13:00","20:00"]);
+});

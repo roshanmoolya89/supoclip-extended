@@ -102,6 +102,7 @@
     "framing": "Bingkai MISFITZ"
   },
   "campaignRules": {
+    "active": "Kampanye aktif · {name}",
     "label": "Kampanye caption",
     "none": "Tanpa kampanye",
     "description": "Aturan caption, hashtag, dan mention dari Pengaturan → Kampanye yang diterapkan pada konten video ini.",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "Instruksi tambahan untuk video ini (opsional)",
     "chip": "Instruksi",
     "remove": "Hapus instruksi",
     "counter": "{used}/{max}",

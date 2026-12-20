@@ -125,6 +125,16 @@ export type ClipSocialContent = {
   updated_at?: string | null;
 };
 
+// The API returns newest first. Keep platform-specific titles on their own platform.
+export function publishingCopy(content: ClipSocialContent[], clipId: string, provider: string) {
+  const versions = content.filter((item) => item.clip_id === clipId);
+  const exact = versions.find((item) => item.provider === provider);
+  if (exact) return exact;
+  const fallback = versions.find((item) => !item.stale && item.caption?.trim())
+    ?? versions.find((item) => item.caption?.trim());
+  return fallback ? { ...fallback, title: null } : undefined;
+}
+
 export const PLACEHOLDER_RE = /\{\{\s*mention\.([a-z0-9_-]+)\s*\}\}/g;
 
 export function findPlaceholders(text: string): string[] {

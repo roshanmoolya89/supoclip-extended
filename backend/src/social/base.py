@@ -102,6 +102,7 @@ class PublishRequest:
     # Publicly fetchable URL for the media file. Required by Instagram, which
     # pulls the video instead of accepting an upload.
     public_media_url: Optional[str] = None
+    publish_at: Optional[datetime] = None
     account_metadata: Dict[str, Any] = field(default_factory=dict)
 
 

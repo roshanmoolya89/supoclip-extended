@@ -581,3 +581,24 @@ describe("task page dynamic edits", () => {
     expect(created).toMatchObject({ caption_template: "slam", edit_style: { intensity: "bold", sfx: false } });
   });
 });
+
+describe("Publish all button", () => {
+  it("opens the multi-publish dialog with all ready clips without selecting checkboxes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/tasks/task-1") return Response.json(task({ status: "completed" }));
+      if (url === "/api/tasks/task-1/clips") return Response.json({ clips: [clip(1, { hook_title: "First" }), clip(2, { hook_title: "Second" })] });
+      if (url === "/api/social/providers") return Response.json({ providers: [{ provider: "youtube", display_name: "YouTube Shorts", configured: true, supported_privacy_levels: ["public", "unlisted", "private"], default_privacy_level: "public", setup_hint: null }] });
+      if (url === "/api/social/connections") return Response.json({ connections: [{ id: "yt-1", provider: "youtube", external_account_id: "ch-1", display_name: "Creator", username: null, avatar_url: null, token_expires_at: null, status: "active", last_error: null, created_at: null }] });
+      if (url === "/api/social/posts?task_id=task-1") return Response.json({ posts: [] });
+      if (url === "/api/tasks/task-1/social-content") return Response.json({ content: [] });
+      return Response.json({});
+    }));
+    renderPage();
+    const publishAll = await screen.findByRole("button", { name: /publish all/i });
+    fireEvent.click(publishAll);
+    expect(await screen.findByText("Review & Publish Clips")).toBeInTheDocument();
+    expect(screen.getByText("2 clip(s) selected")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Publish steps" })).toBeInTheDocument();
+  });
+});

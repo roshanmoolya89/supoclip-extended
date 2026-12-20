@@ -52,6 +52,9 @@
     "active": "In Arbeit",
     "attention": "Braucht Aufmerksamkeit"
   },
+  "categoryLabel": "Nach Kategorie filtern",
+  "allCategories": "Alle Kategorien",
+  "uncategorized": "Ohne Kategorie",
   "sortLabel": "Generierungen sortieren",
   "sort": {
     "newest": "Neueste",

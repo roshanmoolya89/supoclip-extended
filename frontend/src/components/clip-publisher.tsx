@@ -54,7 +54,7 @@ import {
 } from "@/lib/social";
 import {
   findPlaceholders,
-  type ClipSocialContent,
+  publishingCopy,
 } from "@/lib/campaigns";
 import type { WorkflowClipFields } from "@/lib/workflows";
 
@@ -131,6 +131,10 @@ function PostStatus({ post }: { post: SocialPost }) {
           {post.status === "queued" ? t("postStatus.starting") : t("postStatus.uploading")}
         </span>
       );
+    case "youtube_review":
+      return <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer" className="underline">Uploaded · check schedule in YouTube Studio</a>;
+    case "youtube_scheduled":
+      return <span>Scheduled on YouTube · {post.scheduled_for && formatDateTime(post.scheduled_for)}</span>;
     case "scheduled":
       return (
         <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -316,6 +320,7 @@ export function ClipPublishButton({
   const [activeTabProvider, setActiveTabProvider] = useState<SocialProviderId>("youtube");
   const [privacyByAccount, setPrivacyByAccount] = useState<Record<string, SocialPrivacyLevel | "">>({});
   const [accountPrivacy, setAccountPrivacy] = useState<Record<string, { levels: SocialPrivacyLevel[]; requiresPrivateAccount?: boolean; loading?: boolean; error?: string }>>({});
+  const visibleProvider = useRef<SocialProviderId>("youtube");
   const optionsEpoch = useRef(0);
   const optionRequests = useRef<Record<string, number>>({});
   const [schedule, setSchedule] = useState(false);
@@ -351,7 +356,7 @@ export function ClipPublishButton({
     }
     return Array.from(set);
   }, [accountIds, activeConnections]);
-  const currentProvider = (selectedPlatforms.includes(activeTabProvider)
+  const currentProvider = (!selectedPlatforms.length || selectedPlatforms.includes(activeTabProvider)
     ? activeTabProvider
     : (selectedPlatforms[0] ?? activeConnections[0]?.provider ?? "youtube")) as SocialProviderId;
   const pendingConnections = selectedConnections.filter(
@@ -413,6 +418,7 @@ export function ClipPublishButton({
         unresolved: prev[currentProvider]?.unresolved,
       },
     }));
+    visibleProvider.current = prov;
     setActiveTabProvider(prov);
     const nextCopy = copyByProvider[prov];
     if (nextCopy) {
@@ -492,6 +498,11 @@ export function ClipPublishButton({
     setSchedule(false);
     setScheduledFor(toLocalDateTimeInput(new Date(Date.now() + 60 * 60 * 1000)));
     setAccountIds(nextIds);
+    const firstProvider = available.find((c) => c.id === nextIds[0])?.provider ?? "youtube";
+    visibleProvider.current = firstProvider;
+    setActiveTabProvider(firstProvider);
+    setCopyByProvider({});
+    const revision = captionRevision.current;
     const epoch = ++optionsEpoch.current;
     setAccountPrivacy({});
     setPrivacyByAccount(Object.fromEntries(activeConnections.map((connection) => [
@@ -502,14 +513,21 @@ export function ClipPublishButton({
     }
     setOpen(true);
 
-    // Fetch existing clip social content for this clip
+    const generateIfMissing = () => {
+      if (epoch === optionsEpoch.current && revision === captionRevision.current && nextIds[0] && !plannedCaption) {
+        void generateCaption(nextIds[0], visibleProvider.current);
+      }
+    };
     fetch(`/api/tasks/${taskId}/social-content?clip_id=${clip.id}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (epoch !== optionsEpoch.current) return;
         if (Array.isArray(data?.content) && data.content.length > 0) {
           const map: typeof copyByProvider = {};
-          for (const item of data.content as ClipSocialContent[]) {
-            map[item.provider] = {
+          for (const { provider } of available) {
+            const item = publishingCopy(data.content, clip.id, provider);
+            if (!item) continue;
+            map[provider] = {
               title: item.title ?? defaultT,
               caption: item.caption ?? defaultC,
               hashtags: item.hashtags?.join(", ") ?? "",
@@ -518,25 +536,29 @@ export function ClipPublishButton({
             };
           }
           setCopyByProvider(map);
-          const firstProv = activeConnections.find((c) => nextIds.includes(c.id))?.provider ?? "youtube";
-          if (map[firstProv]) {
-            setTitle(map[firstProv].title);
-            setCaption(map[firstProv].caption);
-            setHashtags(map[firstProv].hashtags);
+          const draft = map[visibleProvider.current];
+          if (draft && revision === captionRevision.current) {
+            setTitle(draft.title);
+            setCaption(draft.caption);
+            setHashtags(draft.hashtags);
           }
-        } else if (nextIds[0] && !plannedCaption) {
-          void generateCaption(nextIds[0]);
+        } else {
+          generateIfMissing();
         }
       })
-      .catch(() => {
-        if (nextIds[0] && !plannedCaption) void generateCaption(nextIds[0]);
-      });
+      .catch(generateIfMissing);
   };
 
   const toggleAccount = (id: string) => {
     captionRequest.current++;
     setIsGeneratingCaption(false);
-    setAccountIds((ids) => ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]);
+    const nextIds = accountIds.includes(id) ? accountIds.filter((value) => value !== id) : [...accountIds, id];
+    const nextProvider = activeConnections.find((c) => c.id === nextIds[0])?.provider;
+    const stillSelected = activeConnections.some((c) => nextIds.includes(c.id) && c.provider === visibleProvider.current);
+    if (nextProvider && !stillSelected) {
+      switchPlatformTab(nextProvider);
+    }
+    setAccountIds(nextIds);
   };
 
   // Without a configured platform there is nothing to publish to.
@@ -741,7 +763,10 @@ export function ClipPublishButton({
                     value={title}
                     maxLength={titleMaxLength}
                     disabled={isSubmitting}
-                    onChange={(event) => setTitle(event.target.value)}
+                    onChange={(event) => {
+                      captionRevision.current++;
+                      setTitle(event.target.value);
+                    }}
                   />
                   {hasTikTok && (
                     <p className="text-xs text-muted-foreground">{t("tiktokTitle")}</p>
@@ -801,7 +826,10 @@ export function ClipPublishButton({
                     value={hashtags}
                     disabled={isSubmitting}
                     placeholder={t("hashtagsPlaceholder")}
-                    onChange={(event) => setHashtags(event.target.value)}
+                    onChange={(event) => {
+                      captionRevision.current++;
+                      setHashtags(event.target.value);
+                    }}
                   />
                 </div>
 

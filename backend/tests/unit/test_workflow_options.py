@@ -154,6 +154,21 @@ def test_part_count_is_dropped_unvalidated_for_other_workflows(workflow):
     assert parse(body).options.part_count is None
 
 
+def test_saved_rules_do_not_consume_the_per_video_instruction_limit():
+    rules = "a" * 2000
+    extra = "b" * 500
+    spec = parse_workflow_request(
+        {"instructions": extra}, "campaign", campaign_instructions=rules
+    )
+    assert spec.options.instructions == f"{rules}\n\nAdditional creator instructions: {extra}"
+    assert parse_workflow_request({}, "campaign", campaign_instructions=rules).options.instructions == rules
+    with pytest.raises(WorkflowRequestError) as error:
+        parse_workflow_request(
+            {"workflow_options": {"instructions": extra + "!"}}, "campaign", campaign_instructions=rules
+        )
+    assert error.value.code == "INSTRUCTIONS_TOO_LONG"
+
+
 def test_instructions_are_normalized_and_capped():
     raw = "  Focus on\tthe   hiring story.\r\n\r\n\r\n\r\nSkip the\x07 sponsor read.  \n  Keep it calm. "
     spec = parse({"workflow": "recap", "instructions": raw})

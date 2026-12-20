@@ -3,6 +3,8 @@ export type SocialProviderId = "youtube" | "tiktok" | "instagram";
 export type SocialPrivacyLevel = "public" | "unlisted" | "private";
 
 export type SocialPostStatus =
+  | "youtube_review"
+  | "youtube_scheduled"
   | "scheduled"
   | "queued"
   | "publishing"
@@ -147,6 +149,8 @@ export const PRIVACY_LABELS: Record<SocialPrivacyLevel, string> = {
 };
 
 export const POST_STATUS_LABELS: Record<SocialPostStatus, string> = {
+  youtube_review: "Check YouTube Studio",
+  youtube_scheduled: "Scheduled on YouTube",
   scheduled: "Scheduled",
   queued: "Queued",
   publishing: "Publishing",

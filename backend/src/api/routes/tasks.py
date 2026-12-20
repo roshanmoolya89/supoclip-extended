@@ -2,7 +2,7 @@
 Task API routes using refactored architecture.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -106,6 +106,7 @@ from ...live_stream import LIVE_CAPTURE_SECONDS
 from ...workflows.contracts import workflow_spec_from_task
 from ...workflows.errors import WorkflowRequestError
 from ...workflows.options import (
+    INSTRUCTIONS_MAX_CHARS,
     check_source_duration,
     parse_workflow_request,
     workflow_not_available,
@@ -1003,17 +1004,6 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     campaign_video_rules = campaign_rules.get("video_rules") or {}
     campaign_subtitle_rules = campaign_rules.get("subtitle_rules") or {}
 
-    if campaign_style != "misfitz" and campaign_video_rules.get("instructions"):
-        camp_instructions = campaign_video_rules["instructions"]
-        user_inst = data.get("instructions")
-        if not isinstance(user_inst, str) or not user_inst.strip():
-            raw_options = data.get("workflow_options")
-            user_inst = raw_options.get("instructions") if isinstance(raw_options, dict) else None
-        if isinstance(user_inst, str) and user_inst.strip():
-            data["instructions"] = f"{camp_instructions}\n\nAdditional creator instructions: {user_inst.strip()}"
-        else:
-            data["instructions"] = camp_instructions
-
     # Get font options with campaign defaults fallback
     font_options = data.get("font_options", {})
     if not isinstance(font_options, dict):
@@ -1060,7 +1050,8 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         workflow_spec = parse_workflow_request(
             data,
             clip_length,
-            instruction_max_chars=1000 if (campaign_style == "misfitz" or bool(campaign_video_rules.get("instructions"))) else 500,
+            instruction_max_chars=1000 if campaign_style == "misfitz" else INSTRUCTIONS_MAX_CHARS,
+            campaign_instructions=None if campaign_style == "misfitz" else campaign_video_rules.get("instructions"),
         )
     except WorkflowRequestError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.to_detail()) from None
@@ -1238,8 +1229,21 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                     {
                         "clip_length": clip_length,
                         **_stream_resolution_metadata(stream_metadata),
-                        "campaign_creator": _misfitz_creator_slug(youtube_metadata) if youtube_metadata and campaign_style == "misfitz"
-                        else campaign_video_rules.get("creator_overlay") or "generic",
+                        **(
+                            {
+                                "campaign_creator": (
+                                    _misfitz_creator_slug(youtube_metadata)
+                                    if youtube_metadata and (campaign_style == "misfitz" or caption_template == "misfitz_campaign")
+                                    else (campaign_video_rules.get("creator_overlay") or "generic")
+                                )
+                            }
+                            if (
+                                campaign_style == "misfitz"
+                                or campaign_video_rules.get("creator_overlay")
+                                or caption_template == "misfitz_campaign"
+                            )
+                            else {}
+                        ),
                     },
                     source_url=raw_source["url"], source_type=source_type, output_format=output_format,
                     add_subtitles=add_subtitles, cleanup_settings=cleanup_settings,
@@ -1334,7 +1338,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                                 {
                                     "campaign_creator": (
                                         _misfitz_creator_slug(youtube_metadata)
-                                        if youtube_metadata
+                                        if youtube_metadata and (campaign_style == "misfitz" or caption_template == "misfitz_campaign")
                                         else (campaign_video_rules.get("creator_overlay") or "generic")
                                     )
                                 }
@@ -2125,8 +2129,19 @@ async def download_transcript_archive(
     )
 
 
-async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id: str):
+async def _prepare_campaign_archive(
+    request: Request,
+    db: AsyncSession,
+    task_id: str,
+    structure: Optional[str] = None,
+    folder_name: Optional[str] = None,
+):
     """Authorize like a clip archive download and resolve all campaign export entries."""
+    if structure is not None and structure not in clip_archive.EXPORT_STRUCTURES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported export structure '{structure}'. Expected one of: {', '.join(clip_archive.EXPORT_STRUCTURES)}.",
+        )
     task_service = TaskService(db)
     user_id, task = await _authorize_task_reader(request, task_service, db, task_id)
     clips = await task_service.clip_repo.get_clips_by_task(db, task_id)
@@ -2161,6 +2176,8 @@ async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id:
             task.get("workflow"),
             task,
             campaign,
+            structure,
+            folder_name,
         )
     except STORAGE_ERRORS:
         logger.exception("Could not list clip files for campaign export of task %s", task_id)
@@ -2184,11 +2201,13 @@ async def _prepare_campaign_archive(request: Request, db: AsyncSession, task_id:
 async def preflight_campaign_archive(
     task_id: str,
     request: Request,
+    structure: Optional[str] = Query(default=None),
+    folder_name: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Check a campaign ZIP download would start, so a browser can surface errors first."""
     user_id, task, entries, clip_count, has_campaign_content = await _prepare_campaign_archive(
-        request, db, task_id
+        request, db, task_id, structure=structure, folder_name=folder_name
     )
     if await clip_archive.archive_in_progress(user_id):
         raise HTTPException(
@@ -2196,10 +2215,11 @@ async def preflight_campaign_archive(
             detail="A ZIP download of your clips is already in progress. Wait for it to finish, then try again.",
         )
     return {
-        "filename": clip_archive.campaign_archive_filename(task.get("source_title")),
+        "filename": clip_archive.campaign_archive_filename(folder_name or task.get("source_title")),
         "clip_count": clip_count,
         "total_bytes": sum(entry.size for entry in entries),
         "has_campaign_content": has_campaign_content,
+        "structure": structure or "legacy",
     }
 
 
@@ -2207,15 +2227,19 @@ async def preflight_campaign_archive(
 async def download_campaign_archive(
     task_id: str,
     request: Request,
+    structure: Optional[str] = Query(default=None),
+    folder_name: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Stream every clip of the task with platform copywriting, metadata, and transcripts as one ZIP."""
-    user_id, task, entries, clip_count, _ = await _prepare_campaign_archive(request, db, task_id)
+    user_id, task, entries, clip_count, _ = await _prepare_campaign_archive(
+        request, db, task_id, structure=structure, folder_name=folder_name
+    )
     try:
         slot = await clip_archive.ArchiveSlot(user_id).acquire()
     except clip_archive.ClipArchiveBusy as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
-    filename = clip_archive.campaign_archive_filename(task.get("source_title"))
+    filename = clip_archive.campaign_archive_filename(folder_name or task.get("source_title"))
     capture_clip_export(
         request, task, surface="campaign_zip", format="zip", clip_count=clip_count
     )

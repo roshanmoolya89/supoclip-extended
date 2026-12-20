@@ -1,5 +1,47 @@
 # Current Session State & Handoff Index
 
+## Completed — [Protect scheduled YouTube uploads](archive/planner-privacy.md) (2026-12-18)
+
+- **Work Completed** — Store private visibility at queue time and enforce it in the upload request. Passed 193 social unit tests, 19 PostgreSQL integration tests and four changelog tests.
+- **Priority Note** — Restart workers after scheduling changes. Older workers ignore native schedules. Confirm publication times in YouTube Studio.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the [execution contract](active/live-stream-capture-execution.md) for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Uncommitted alongside previous work. Local API reloaded, worker restarted after idle checks, test database removed. No external videos changed.
+
+## Completed — [Upload Planner](archive/upload-planner.md) (2026-12-18)
+
+- **Work Completed** — Added reusable YouTube presets, multi-day distribution, editable batch previews and native scheduling. Passed 193 backend unit tests, 19 PostgreSQL integration tests, 48 frontend tests including changelog, five browser workflows and make check.
+- **Priority Note** — Apply the additive migration and update workers before exposing the planner. Keep workers available until YouTube confirms each schedule. Later changes are managed in YouTube Studio.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the [execution contract](active/live-stream-capture-execution.md) for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Uncommitted alongside existing changes. Seven healthy containers. Isolated test database removed. Focused tests used mocked providers. No deployment or live uploads.
+
+## Completed — [Multi-publish captions](archive/multi-publish-copy.md) (2026-12-17)
+
+- **Work Completed** — Restored saved captions and hashtags across both publishing dialogs. Verified 39 focused tests, four browser tests, lint and TypeScript.
+- **Priority Note** — When a platform lacks its own draft, review the same clip’s fallback copy for platform-specific mentions.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the execution contract for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Changes uncommitted alongside earlier work. Seven healthy containers. Browser tests used mocked APIs. No posts submitted to social platforms.
+
+## Completed — [Library category filter](archive/library-category-filter.md) (2026-12-16)
+
+- **Work Completed** — Added a saved campaign filter alongside both Library views in six languages. Scoped counts and bulk actions to filtered results. Nine unit tests, desktop and mobile Playwright tests, scoped lint and TypeScript passed.
+- **Priority Note** — Categories use saved campaigns. The existing task list limit still applies.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the execution contract for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Changes uncommitted alongside earlier session work. Local services left running. No backend changes for this filter.
+
+## Completed — [Campaign instructions](archive/campaign-instructions.md) (2026-12-16)
+
+- **Work Completed** — Added an optional campaign field in six languages and validated per-video text separately from saved rules. Local source preflight and workflow capability checks passed. All 82 focused frontend tests, TypeScript, scoped lint and 282 focused backend tests passed. The focused backend run missed the aggregate coverage threshold.
+- **Priority Note** — The local Compose override routes outbound HTTPS through Docker Desktop. Leave it local. Workflows enabled on local web only.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the execution contract for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Changes uncommitted. Seven healthy containers. Full backend unit run had 5,430 passes, 71 skips and 41 failures across rendering, media, flags, scheduling and other areas. No generation submitted.
+
+## Completed — [Campaign access recovery](archive/campaign-access-recovery.md) (2026-12-16)
+
+- **Work Completed** — Shared access checks retry temporary failures and stop on explicit denial or final unsubscribe. Consolidated a duplicate changelog heading. All 16 focused tests, scoped ESLint and frontend type checks passed.
+- **Priority Note** — Keep the local Compose port override out of shared changes. Internal service ports are unchanged.
+- **Next Task to Handle** — Live YouTube and Twitch capture, Phase 2A. Follow the execution contract for additive schema, capability gates and repository implementation.
+- **Handoff Checklist** — Changes uncommitted, all local containers healthy. Synthetic campaign API checks passed. Full suite and signed-in browser verification remain unrun.
+
 ## Completed — Batch placeholder replacement (2026-11-22)
 
 - **Work Completed**: Added a batch-level replacement panel in Review & Publish Clips. It finds mention placeholders across selected clip/account rows and applies each entered value to all matching occurrences in titles and captions. Added English, German, and Spanish copy, a changelog entry, and archived the plan.

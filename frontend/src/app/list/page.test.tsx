@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import ListPage from "./page";
@@ -33,6 +34,7 @@ const tasks = [
   },
   {
     id: "new-cut",
+    campaign_id: "launch",
     user_id: "user-1",
     source_id: "source-new",
     source_title: "Podcast (recut)",
@@ -46,11 +48,13 @@ const tasks = [
 ];
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ tasks })));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url === "/api/campaigns"
+    ? Response.json({ campaigns: [{ id: "launch", name: "Launch" }, { id: "next", name: "Upcoming" }] })
+    : Response.json({ tasks })));
 });
 
 it("groups repeat runs of the same original video", async () => {
-  render(<ListPage />);
+  render(<ListPage />, { wrapper: TooltipProvider });
 
   expect(await screen.findByRole("link", { name: /Podcast \(recut\)/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { level: 2, name: "Podcast (recut)" })).not.toBeInTheDocument();
@@ -65,4 +69,24 @@ it("groups repeat runs of the same original video", async () => {
     .map((link) => link.getAttribute("href"))
     .filter((href) => href?.startsWith("/tasks/"));
   expect(links).toEqual(["/tasks/new-cut", "/tasks/old-cut", "/tasks/standup"]);
+});
+
+it("filters by every saved campaign and selects only matching generations", async () => {
+  render(<ListPage />, { wrapper: TooltipProvider });
+  const menu = await screen.findByRole("combobox", { name: "Filter by category" });
+  expect(menu).toHaveDisplayValue("All categories");
+  expect(await screen.findByRole("option", { name: "Upcoming" })).toBeInTheDocument();
+  fireEvent.change(menu, { target: { value: "launch" } });
+  expect(screen.getByRole("tab", { name: /Ready 1/ })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Weekly standup/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all generations" }));
+  expect(screen.getByText("1 of 1 selected")).toBeInTheDocument();
+  fireEvent.change(menu, { target: { value: "next" } });
+  expect(screen.getByRole("checkbox", { name: "Select all generations" })).toBeDisabled();
+  expect(screen.queryByText("1 of 1 selected")).not.toBeInTheDocument();
+  fireEvent.change(menu, { target: { value: "none" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search generations" }), { target: { value: "Podcast" } });
+  expect(screen.getByRole("link", { name: /Podcast/ })).toHaveAttribute("href", "/tasks/old-cut");
+  fireEvent.change(menu, { target: { value: "" } });
+  expect(screen.getAllByRole("link", { name: /Podcast/ })).toHaveLength(2);
 });
