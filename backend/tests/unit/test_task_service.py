@@ -1144,3 +1144,53 @@ async def test_live_task_processes_the_saved_recording(monkeypatch, already_capt
         assert capture.await_args.args == (link, "twitch", "broadcast", "user-1", "task-1")
         service.source_repo.save_captured_source.assert_awaited_once_with(service.db, "source-1", upload)
         assert service.task_repo.save_source_metadata.await_args.args[2]["live_capture"]["url"] == link
+
+
+@pytest.mark.asyncio
+async def test_resolve_source_video_path_uses_youtube_source_resolver(monkeypatch, tmp_path):
+    from src import youtube_source
+
+    service = build_task_service()
+    cached = tmp_path / "source.mp4"
+    cached.write_bytes(b"video")
+    called = {}
+
+    def fake_resolve(url, video_id, download_full, *, task_id=None, budget=None, skip_proxy=False):
+        called.update(url=url, video_id=video_id, task_id=task_id, skip_proxy=skip_proxy)
+        return cached
+
+    monkeypatch.setattr(youtube_source, "resolve_full_youtube_download", fake_resolve)
+
+    result = await service._resolve_source_video_path(
+        "task-yt-1",
+        {"source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "source_type": "youtube"},
+        {},
+    )
+
+    assert result == cached
+    assert called == {
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "video_id": "dQw4w9WgXcQ",
+        "task_id": "task-yt-1",
+        "skip_proxy": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_source_video_path_returns_none_for_invalid_youtube_url(monkeypatch):
+    from src import youtube_source
+
+    service = build_task_service()
+    monkeypatch.setattr(
+        youtube_source,
+        "resolve_full_youtube_download",
+        lambda *_args, **_kwargs: pytest.fail("should not be called without a video id"),
+    )
+
+    result = await service._resolve_source_video_path(
+        "task-yt-2",
+        {"source_url": "https://www.youtube.com/watch", "source_type": "youtube"},
+        {},
+    )
+
+    assert result is None

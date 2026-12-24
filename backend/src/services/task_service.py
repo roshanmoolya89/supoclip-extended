@@ -1599,15 +1599,18 @@ class TaskService(ClipEditingMixin):
         self, task_id: str, task_row: Dict[str, Any], meta: Dict[str, Any]
     ) -> Optional[Path]:
         url = meta.get("url") or task_row.get("source_url") or ""
-        source_type = meta.get("source_type") or "video_url"
+        source_type = meta.get("source_type") or task_row.get("source_type") or "video_url"
         try:
             if url.startswith("upload://"):
                 return await self.video_service.resolve_stored_upload(url)
             elif "youtube.com" in url or "youtu.be" in url or source_type == "youtube":
                 from ..youtube_utils import get_youtube_video_id, download_youtube_video
-                from ..youtube_proxy import resolve_full_youtube_download, ByteBudget
+                from ..youtube_source import resolve_full_youtube_download
+                from ..youtube_proxy import ByteBudget
                 from ..utils.async_helpers import run_in_thread
                 video_id = get_youtube_video_id(url)
+                if not video_id:
+                    return None
                 job_budget = ByteBudget(2_000_000_000)
                 return await run_in_thread(
                     resolve_full_youtube_download,

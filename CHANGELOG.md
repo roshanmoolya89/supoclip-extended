@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-12-21
+
+- **Fixed:** Generating additional clips from completed YouTube tasks can now find or re-fetch the source video instead of reporting it unavailable. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
+
 ## 2026-12-19
 
 - **New:** Added an Export panel in the sidebar that lists completed library videos with their title, clip count, and campaign, lets you choose a ZIP folder structure (folder per video, videos & docs, or flat main folder), and packages each export with a dedicated hashtag sheet and a brief & rules document in the main folder. ([Pull requests](https://github.com/FujiwaraChoki/supoclip/pulls))
