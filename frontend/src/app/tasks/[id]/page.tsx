@@ -315,6 +315,7 @@ export default function TaskPage() {
   const [publishedClipIds, setPublishedClipIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
   const [matrixOpen, setMatrixOpen] = useState(false);
+  const [matrixAll, setMatrixAll] = useState(false);
   const [generateMoreOpen, setGenerateMoreOpen] = useState(false);
 
   // null means "use the caption template's own value" — mirrors the create form's contract.
@@ -1120,6 +1121,25 @@ export default function TaskPage() {
 
   // One lock for every view: a clip being re-rendered can't be edited, deleted, published or opened in the studio.
   const renderingClip = (clip: Clip) => Boolean(clipJob && clipJobActive && (clipJob.clipIds === "all" || clipJob.clipIds.includes(clip.id)));
+  const anySocialProviderConfigured = socialProviders.some((provider) => provider.configured);
+  const publishableClips = sortedClips.filter((clip) => !renderingClip(clip));
+
+  const publishAllButton = task?.status === "completed" && !readOnly && anySocialProviderConfigured && publishableClips.length > 1 ? (
+    <Button
+      size="sm"
+      onClick={() => {
+        setMatrixAll(true);
+        setMatrixOpen(true);
+      }}
+      className="h-8 gap-1.5 bg-brand text-xs font-medium text-brand-foreground hover:bg-brand/90"
+    >
+      <Send className="size-3.5" />
+      <span>{tSocial("publishAll")}</span>
+      <span className="rounded-full bg-brand-foreground/20 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none">
+        {publishableClips.length}
+      </span>
+    </Button>
+  ) : null;
 
   const publishButton = (clip: Clip) => task?.status === "completed" && !renderingClip(clip) ? (
     <ClipPublishButton
@@ -1403,7 +1423,12 @@ export default function TaskPage() {
             locked={renderingClip}
             busyId={pendingAction}
             downloadingAll={isDownloadingAll}
-            toolbar={formatSelect}
+            toolbar={(
+              <div className="flex flex-wrap items-center gap-2">
+                {publishAllButton}
+                {formatSelect}
+              </div>
+            )}
             onOpen={(clip) => setFocusIndex(sortedClips.findIndex((item) => item.id === clip.id))}
             onDownload={handleDownloadClip}
             onDownloadAll={() => void handleDownloadAll()}
@@ -1454,6 +1479,7 @@ export default function TaskPage() {
                 </div>
               ) : <span />}
               <div className="flex flex-wrap items-center gap-2">
+                {publishAllButton}
                 {task?.status === "completed" && !readOnly && (
                   <Button
                     size="sm"
@@ -1866,7 +1892,10 @@ export default function TaskPage() {
             <div className="h-4 w-px bg-stone-700" />
             <Button
               size="sm"
-              onClick={() => setMatrixOpen(true)}
+              onClick={() => {
+                setMatrixAll(false);
+                setMatrixOpen(true);
+              }}
               className="gap-1.5 bg-brand text-brand-foreground hover:bg-brand/90"
             >
               <Send className="size-3.5" />
@@ -1886,14 +1915,18 @@ export default function TaskPage() {
 
       <MatrixReviewDialog
         open={matrixOpen}
-        onOpenChange={setMatrixOpen}
+        onOpenChange={(nextOpen) => {
+          setMatrixOpen(nextOpen);
+          if (!nextOpen) setMatrixAll(false);
+        }}
         taskId={task?.id ?? String(params.id)}
-        clips={sortedClips.filter((c) => selectedClipIds.includes(c.id))}
+        clips={matrixAll ? publishableClips : sortedClips.filter((c) => selectedClipIds.includes(c.id))}
         connections={socialConnections}
         providers={socialProviders}
         onPublished={async () => {
           await loadSocialPosts();
           setSelectedClipIds([]);
+          setMatrixAll(false);
         }}
       />
 

@@ -26,6 +26,18 @@ Resume from the first open item under **In Progress**, then take **Next Up** in 
 
 ## Completed Tasks
 
+- [Protect scheduled YouTube uploads](archive/planner-privacy.md) — Completed 2026-12-18.
+
+- [Upload Planner](archive/upload-planner.md) — Completed 2026-12-18.
+
+- [Multi-publish captions](archive/multi-publish-copy.md) — Completed 2026-12-17.
+
+- [Library category filter](archive/library-category-filter.md) — 2026-12-16
+
+- [Campaign instructions](archive/campaign-instructions.md) — 2026-12-16
+
+- [Campaign access recovery](archive/campaign-access-recovery.md) — 2026-12-16
+
 | Date | Task | Plan Reference | Notes |
 |---|---|---|---|
 | 2026-11-22 | Batch placeholder replacement | [Archived plan](archive/batch-placeholder-replacement.md) | Added one replacement field per unresolved mention token in Review & Publish Clips, applying values across selected rows. Verification was not run. |

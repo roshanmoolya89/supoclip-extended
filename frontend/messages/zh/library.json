@@ -52,6 +52,9 @@
     "active": "进行中",
     "attention": "需要处理"
   },
+  "categoryLabel": "按类别筛选",
+  "allCategories": "所有类别",
+  "uncategorized": "未分类",
   "sortLabel": "排序生成记录",
   "sort": {
     "newest": "最新",

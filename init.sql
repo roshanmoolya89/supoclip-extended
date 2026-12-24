@@ -764,3 +764,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_campaign_id ON tasks(campaign_id);
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS creator_mentions JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS creator_mentions_status VARCHAR(20);
 ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(36) REFERENCES campaigns(id) ON DELETE SET NULL;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS upload_presets JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS youtube_native BOOLEAN NOT NULL DEFAULT FALSE;

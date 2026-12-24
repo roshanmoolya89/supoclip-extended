@@ -896,8 +896,8 @@ describe("campaigns and instructions workflow", () => {
     expect(settingsChip()).toHaveTextContent(/Vertical Fit|Fit|Short/i);
 
     // Verify active campaign notice appears under the URL bar
-    expect(screen.getByText(/Caption campaign active/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /\+ Instructions/i })).toBeInTheDocument();
+    expect(screen.getByText(/EduTech Masterclass campaign active/i)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: /Additional instructions/i })).toBeVisible();
 
     // Submit task
     fireEvent.change(urlInput(), { target: { value: LINK } });
@@ -914,7 +914,7 @@ describe("campaigns and instructions workflow", () => {
     });
   });
 
-  it("opens instructions from the active campaign guidance and passes user instructions in payload", async () => {
+  it("shows an additional field as soon as a campaign is selected and passes user instructions in payload", async () => {
     testCampaigns = [sampleCampaign];
     await renderHome();
 
@@ -922,12 +922,9 @@ describe("campaigns and instructions workflow", () => {
     openSection(/Caption campaign/);
     pick(/EduTech Masterclass/);
 
-    // Click + Instructions button on guidance bar
-    const instructionsToggle = screen.getByRole("button", { name: /\+ Instructions/i });
-    fireEvent.click(instructionsToggle);
-
-    // Fill user custom instructions
-    const instructionsInput = await screen.findByPlaceholderText(/Anything specific/i);
+    const instructionsInput = screen.getByRole("textbox", { name: /Additional instructions for this video/i });
+    expect(instructionsInput).toHaveValue("");
+    expect(instructionsInput).toHaveAttribute("maxlength", "500");
     fireEvent.change(instructionsInput, {
       target: { value: "Prioritize formulas and diagram explanations." },
     });

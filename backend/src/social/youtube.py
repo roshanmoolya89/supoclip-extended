@@ -207,6 +207,13 @@ class YouTubeProvider(SocialProvider):
                 "selfDeclaredMadeForKids": False,
             },
         }
+        if request.publish_at is not None:
+            if request.publish_at <= datetime.now(timezone.utc):
+                raise SocialProviderError("YouTube schedule expired. Choose a new time.")
+            metadata["status"].update({
+                "privacyStatus": "private",
+                "publishAt": request.publish_at.astimezone(timezone.utc).isoformat(),
+            })
         init_response = self.http.post(
             UPLOAD_URL,
             params={"uploadType": "resumable", "part": "snippet,status"},

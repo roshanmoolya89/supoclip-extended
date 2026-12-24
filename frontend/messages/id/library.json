@@ -52,6 +52,9 @@
     "active": "Berjalan",
     "attention": "Perlu perhatian"
   },
+  "categoryLabel": "Filter berdasarkan kategori",
+  "allCategories": "Semua kategori",
+  "uncategorized": "Tanpa kategori",
   "sortLabel": "Urutkan generasi",
   "sort": {
     "newest": "Terbaru",

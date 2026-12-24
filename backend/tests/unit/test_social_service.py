@@ -1865,7 +1865,7 @@ async def test_create_posts_batch_schedule_staggering(service, monkeypatch):
     monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
     monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
 
-    future_base = "2026-12-01T10:00:00Z"
+    future_base = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
     items = [
         {
             "clip_id": "clip-1",
@@ -1906,7 +1906,7 @@ async def test_create_posts_batch_stagger_per_account(service, monkeypatch):
     monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
     monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
 
-    future_base = "2026-12-01T10:00:00Z"
+    future_base = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
     items = [
         {"clip_id": "clip-1", "social_account_id": account1["id"], "title": "A1", "caption": "C1", "scheduled_for": future_base},
         {"clip_id": "clip-1", "social_account_id": account2["id"], "title": "B1", "caption": "C2", "scheduled_for": future_base},
@@ -1940,7 +1940,7 @@ async def test_create_posts_batch_conflict_detection_and_auto_resolution(service
     monkeypatch.setattr(CampaignRepository, "get_clip_content", AsyncMock(return_value=None))
     monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
 
-    future_base = "2026-12-01T12:00:00Z"
+    future_base = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
 
     # Pre-seed an existing scheduled post on this account at future_base
     await service.repo.create_post(
@@ -2318,3 +2318,47 @@ async def test_publish_post_ignores_notification_email_failure(service, provider
 
     assert published["status"] == "published"
     assert service.repo.posts[post["id"]]["publish_notification_sent_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_upload_planner_queues_now_and_retains_youtube_schedule(service, provider, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    account = await _connect(service)
+    monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
+    when = datetime.now(timezone.utc) + timedelta(days=1)
+    provider.publish_result.raw = {"status": {"privacyStatus": "private", "publishAt": when.isoformat()}}
+    item = dict(clip_id="clip-1", social_account_id=account["id"], title="Clip",
+                caption="Demo", privacy_level="public", scheduled_for=when.isoformat(),
+                youtube_native=True)
+    batch = await service.create_posts_batch("user-1", [item], task_id="task-1")
+    post = batch["accepted"][0]["post"]
+    assert post["privacy_level"] == "private"
+    assert post["status"] == "queued"
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "youtube_scheduled"
+    assert result["external_post_id"] == "ext-1"
+    assert not result.get("published_at")
+    assert provider.publish_calls[0][1].publish_at == when
+    for patch in ({"privacy_level": "private"}, {"scheduled_for": None}):
+        rejected = await service.create_posts_batch("user-1", [{**item, **patch}], task_id="task-1")
+        assert len(rejected["failed"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_upload_planner_does_not_retry_unconfirmed_upload(service, provider, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    account = await _connect(service)
+    monkeypatch.setattr(service, "can_schedule", AsyncMock(return_value=True))
+    when = datetime.now(timezone.utc) + timedelta(hours=1)
+    post = await service.create_post(
+        "user-1", task_id="task-1", clip_id="clip-1", social_account_id=account["id"],
+        title="Demo", caption="", hashtags=[], privacy_level="public",
+        scheduled_for=when.isoformat(), youtube_native=True,
+    )
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "youtube_review"
+    assert result["external_post_id"] == "ext-1"
+    await service.publish_post(post["id"])
+    assert len(provider.publish_calls) == 1

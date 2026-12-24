@@ -102,6 +102,7 @@
     "framing": "Moldura MISFITZ"
   },
   "campaignRules": {
+    "active": "Campanha ativa · {name}",
     "label": "Campanha de legendas",
     "none": "Sem campanha",
     "description": "Regras reutilizáveis de legenda, hashtag e menção de Configurações → Campanhas, aplicadas ao conteúdo deste vídeo.",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "Instruções adicionais para este vídeo (opcional)",
     "chip": "Instruções",
     "remove": "Remover instruções",
     "counter": "{used}/{max}",

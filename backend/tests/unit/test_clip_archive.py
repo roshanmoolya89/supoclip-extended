@@ -400,3 +400,86 @@ async def test_campaign_archive_preflight_and_download(client, monkeypatch, redi
 
     assert redis_store == {}
 
+
+async def test_campaign_archive_folder_structures(client, monkeypatch, redis_store):
+    http, service, clips, db = client
+    clips[0]["text"] = "Why sleep matters transcript."
+    service.task_repo.get_task_by_id = AsyncMock(return_value={
+        "id": "task",
+        "user_id": "owner",
+        "status": "completed",
+        "source_title": "Morning Routine",
+        "source_url": "https://example.com/video",
+        "campaign_id": "camp-1",
+        "workflow_options": {"instructions": "Keep hooks punchy"},
+    })
+    social_items = [
+        {
+            "clip_id": "clip-1",
+            "provider": "youtube",
+            "title": "Sleep Secrets",
+            "caption": "How to sleep better.",
+            "hashtags": ["sleep", "health"],
+        },
+        {
+            "clip_id": "clip-1",
+            "provider": "tiktok",
+            "caption": "Watch this!",
+            "hashtags": ["Sleep", "viral"],
+        },
+    ]
+    campaign_data = {
+        "id": "camp-1",
+        "name": "Sleep Month 2026",
+        "description": "Original campaign brief goes here.",
+        "platforms": ["youtube", "tiktok"],
+        "rules": {
+            "tone": "Friendly and direct",
+            "hashtag_rules": {"required": ["sleep"], "max_count": 5},
+        },
+    }
+    monkeypatch.setattr(tasks.CampaignRepository, "get_campaign", AsyncMock(return_value=campaign_data))
+    monkeypatch.setattr(tasks.CampaignRepository, "list_clip_content", AsyncMock(return_value=social_items))
+
+    # Invalid structure rejected
+    bad = await http.get("/tasks/task/campaign-export/zip?structure=invalid")
+    assert bad.status_code == 400
+
+    # Nested: main-folder -> folder per clip with captions + hashtags + brief-and-rules
+    nested = await http.get("/tasks/task/campaign-export/zip?structure=nested&folder_name=My%20Campaign%20Pack")
+    assert nested.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(nested.content)) as archive:
+        names = archive.namelist()
+        assert "my-campaign-pack/brief-and-rules.txt" in names
+        assert "my-campaign-pack/01-why-sleep-matters/01-why-sleep-matters.mp4" in names
+        assert "my-campaign-pack/01-why-sleep-matters/captions.txt" in names
+        assert "my-campaign-pack/01-why-sleep-matters/hashtags.txt" in names
+        brief = archive.read("my-campaign-pack/brief-and-rules.txt").decode("utf-8")
+        assert "Original campaign brief goes here." in brief
+        assert "Friendly and direct" in brief
+        assert "Keep hooks punchy" in brief
+        tags = archive.read("my-campaign-pack/01-why-sleep-matters/hashtags.txt").decode("utf-8")
+        assert "[ALL UNIQUE HASHTAGS]" in tags
+        assert "#sleep #health #viral" in tags
+
+    # Grouped: main-folder -> videos/ + docs/
+    grouped = await http.get("/tasks/task/campaign-export/zip?structure=grouped")
+    assert grouped.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(grouped.content)) as archive:
+        names = archive.namelist()
+        assert "morning-routine/brief-and-rules.txt" in names
+        assert "morning-routine/videos/01-why-sleep-matters.mp4" in names
+        assert "morning-routine/docs/01-why-sleep-matters-captions.txt" in names
+        assert "morning-routine/docs/01-why-sleep-matters-hashtags.txt" in names
+
+    # Flat: main-folder -> all files side by side
+    flat = await http.get("/tasks/task/campaign-export/zip?structure=flat")
+    assert flat.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(flat.content)) as archive:
+        names = archive.namelist()
+        assert "morning-routine/brief-and-rules.txt" in names
+        assert "morning-routine/01-why-sleep-matters.mp4" in names
+        assert "morning-routine/01-why-sleep-matters-hashtags.txt" in names
+
+    assert redis_store == {}
+

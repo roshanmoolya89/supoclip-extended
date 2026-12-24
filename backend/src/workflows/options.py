@@ -109,6 +109,8 @@ def parse_workflow_request(
     data: dict,
     clip_length: str,
     instruction_max_chars: int = INSTRUCTIONS_MAX_CHARS,
+    *,
+    campaign_instructions: str | None = None,
 ) -> WorkflowSpec:
     """Read ``workflow``, ``workflow_options`` and ``instructions`` from a create body.
 
@@ -150,6 +152,13 @@ def parse_workflow_request(
         raise WorkflowRequestError(
             "INSTRUCTIONS_TOO_LONG",
             f"Keep instructions under {instruction_max_chars} characters.",
+        )
+
+    # Only the per-video text counts against the creator's allowance.
+    rules = normalize_text(campaign_instructions, keep_newlines=True)
+    if rules:
+        instructions = (
+            f"{rules}\n\nAdditional creator instructions: {instructions}" if instructions else rules
         )
 
     return WorkflowSpec(

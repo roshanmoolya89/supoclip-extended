@@ -102,6 +102,7 @@
     "framing": "MISFITZ 画框"
   },
   "campaignRules": {
+    "active": "当前活动 · {name}",
     "label": "文案营销活动",
     "none": "不使用营销活动",
     "description": "来自“设置 → 营销活动”的可复用文案、标签和提及规则，应用于此视频的发布内容。",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "此视频的补充说明（可选）",
     "chip": "要求",
     "remove": "移除要求",
     "counter": "{used}/{max}",

@@ -53,7 +53,7 @@ export function ScheduledPosts({ sectionHeadingClassName }: { sectionHeadingClas
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/social/posts?status=scheduled&limit=200", { cache: "no-store" });
+      const response = await fetch("/api/social/posts?status=upcoming&limit=200", { cache: "no-store" });
       if (!response.ok) return;
       const data = (await response.json()) as { posts?: SocialPost[] };
       setPosts(data.posts ?? []);
@@ -151,9 +151,15 @@ export function ScheduledPosts({ sectionHeadingClassName }: { sectionHeadingClas
                               </Link>
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuItem variant="destructive" onSelect={() => cancel(post)}>
+                          {post.status === "youtube_scheduled" ? (
+                            <DropdownMenuItem asChild>
+                              <a href="https://studio.youtube.com/" target="_blank" rel="noreferrer">
+                                <ExternalLink /> Manage in YouTube Studio
+                              </a>
+                            </DropdownMenuItem>
+                          ) : <DropdownMenuItem variant="destructive" onSelect={() => cancel(post)}>
                             <XCircle /> {t("cancelPost")}
-                          </DropdownMenuItem>
+                          </DropdownMenuItem>}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>

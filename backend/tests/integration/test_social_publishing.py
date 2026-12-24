@@ -545,3 +545,25 @@ async def test_publish_notification_respects_user_setting_and_stamps_once(
         )
     ).fetchone()
     assert second_row.publish_notification_sent_at is not None
+
+
+@pytest.mark.asyncio
+async def test_planner_hands_schedule_to_youtube_once(social_setup, client, db_session, auth_headers):
+    provider, payload = social_setup
+    when = datetime.now(timezone.utc) + timedelta(hours=2)
+    provider.publish_result.raw = {"status": {"privacyStatus": "private", "publishAt": when.isoformat()}}
+    payload.update(privacy_level="public", scheduled_for=when.isoformat(), youtube_native=True, title="Demo")
+    response = await client.post("/social/posts/batch", headers=auth_headers, json={"posts": [payload]})
+    post = response.json()["accepted"][0]["post"]
+    # A worker that only understands visibility must upload privately.
+    assert post["privacy_level"] == "private"
+    assert post["status"] == "queued"
+    service = SocialService(db_session, queue_adapter=FakeQueue())
+    result = await service.publish_post(post["id"])
+    assert result["status"] == "youtube_scheduled"
+    assert provider.publish_calls[0][1].privacy_level == "private"
+    assert provider.publish_calls[0][1].publish_at == when
+    upcoming = await client.get("/social/posts?status=upcoming", headers=auth_headers)
+    assert post["id"] in [p["id"] for p in upcoming.json()["posts"]]
+    await service.publish_post(post["id"])
+    assert len(provider.publish_calls) == 1

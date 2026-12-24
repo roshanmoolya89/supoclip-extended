@@ -102,6 +102,7 @@
     "framing": "Marco MISFITZ"
   },
   "campaignRules": {
+    "active": "Campaña activa · {name}",
     "label": "Campaña de textos",
     "none": "Sin campaña",
     "description": "Reglas reutilizables de descripciones, hashtags y menciones de Ajustes → Campañas, aplicadas al contenido de este vídeo.",
@@ -291,6 +292,7 @@
     }
   },
   "instructions": {
+    "additional": "Instrucciones adicionales para este vídeo (opcional)",
     "chip": "Instrucciones",
     "remove": "Quitar instrucciones",
     "counter": "{used}/{max}",

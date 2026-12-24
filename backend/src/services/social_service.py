@@ -566,6 +566,7 @@ class SocialService:
         hashtags: Optional[List[str]],
         privacy_level: Optional[str],
         scheduled_for: Optional[str],
+        youtube_native: bool = False,
         prevent_conflicts: bool = True,
         auto_resolve_conflicts: bool = True,
         conflict_buffer_seconds: int = 300,
@@ -668,6 +669,13 @@ class SocialService:
         when = _parse_schedule(scheduled_for)
         now = datetime.now(timezone.utc)
         status = "scheduled" if when and when > now + timedelta(seconds=30) else "queued"
+        if youtube_native:
+            if provider.name != "youtube" or normalized_privacy != "public":
+                raise SocialValidationError("Upload Planner requires public YouTube videos.")
+            if status != "scheduled":
+                raise SocialValidationError("Choose a future YouTube publishing time.")
+            prevent_conflicts = True
+            auto_resolve_conflicts = False
         if status == "scheduled" and not await self.can_schedule(user_id, team_id=team_id):
             raise SocialPlanRequired(
                 "Scheduling posts requires an active Team plan. You can still publish right away."
@@ -703,23 +711,26 @@ class SocialService:
             clip_id=clip_id,
             social_account_id=account["id"],
             provider=provider.name,
-            status=status,
+            status="queued" if youtube_native else status,
+            youtube_native=youtube_native,
             scheduled_for=when if status == "scheduled" else None,
             title=clean_title,
             caption=clean_caption,
             hashtags=clean_hashtags,
-            privacy_level=normalized_privacy,
+            # Older workers read only privacy_level and ignore native schedules.
+            # Public visibility must come exclusively from YouTube's publishAt.
+            privacy_level="private" if youtube_native else normalized_privacy,
             media_token=secrets.token_urlsafe(32),
             source_file_path=clip_file,
             clip_snapshot=clip,
             campaign_id=campaign_id,
             **_team_kw(team_id),
         )
-        if status == "queued":
+        if youtube_native or status == "queued":
             await self._enqueue_or_fail(post["id"], int(post.get("attempts") or 0))
             post = await self.repo.get_post(self.db, post["id"]) or post
         logger.info(
-            "Created social post %s (%s, %s) for clip %s", post["id"], provider.name, status, clip_id
+            "Created social post %s (%s, %s) for clip %s", post["id"], provider.name, post["status"], clip_id
         )
         return post
 
@@ -870,6 +881,7 @@ class SocialService:
                     hashtags=item.get("hashtags"),
                     privacy_level=item.get("privacy_level"),
                     scheduled_for=item_scheduled_for,
+                    youtube_native=item.get("youtube_native") is True,
                     prevent_conflicts=prevent_conflicts,
                     auto_resolve_conflicts=auto_resolve_conflicts,
                     conflict_buffer_seconds=conflict_buffer_seconds,
@@ -1179,12 +1191,18 @@ class SocialService:
         try:
             file_path, public_url = await self._resolve_publish_media(post, provider)
             access_token = await self._get_valid_access_token(account)
+            publish_at = None
+            if post.get("youtube_native"):
+                publish_at = _parse_datetime(post.get("scheduled_for"))
+                if provider.name != "youtube" or not publish_at:
+                    raise SocialProviderError("Missing YouTube schedule. Choose a new time.")
             request = PublishRequest(
+                publish_at=publish_at,
                 file_path=file_path,
                 title=post.get("title") or "",
                 caption=post.get("caption") or "",
                 hashtags=list(post.get("hashtags") or []),
-                privacy_level=post.get("privacy_level") or "public",
+                privacy_level="private" if publish_at else (post.get("privacy_level") or "public"),
                 public_media_url=public_url,
                 account_metadata=dict(account.get("metadata") or {}),
             )
@@ -1206,7 +1224,21 @@ class SocialService:
                 SocialProviderError(f"Unexpected error ({type(exc).__name__}): {exc}", retryable=True),
             )
 
-        if not result.pending_handle:
+        if post.get("youtube_native"):
+            # An upload ID alone does not confirm that YouTube kept the schedule.
+            # Never retry an accepted video when its visibility needs review.
+            remote = result.raw.get("status") or {}
+            confirmed = (
+                remote.get("privacyStatus") == "private"
+                and _parse_datetime(remote.get("publishAt")) == publish_at
+            )
+            await self.repo.update_post(
+                self.db, post_id, status="youtube_scheduled" if confirmed else "youtube_review",
+                external_post_id=result.external_post_id, external_url=result.external_url,
+                error_message=None,
+                media_token_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        elif not result.pending_handle:
             await self._mark_published(post, account, result.external_post_id, result.external_url)
         else:
             await self.repo.set_pending_handle(

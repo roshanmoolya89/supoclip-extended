@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
@@ -226,6 +226,39 @@ async function openMultiPublisher(onChanged = vi.fn()) {
   fireEvent.click(await screen.findByRole("option", { name: "Private (only me)" }));
   return onChanged;
 }
+
+it("keeps manual edits when saved copy arrives late", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.stubGlobal("fetch", vi.fn(() => pending));
+  render(<ClipPublishButton taskId="task-1" clip={clip} connections={[connection()]} providers={[provider()]} onChanged={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  fireEvent.change(screen.getByLabelText("Hashtags"), { target: { value: "manual" } });
+  await act(async () => {
+    finish(Response.json({ content: [
+      { clip_id: clip.id, provider: "youtube", caption: "Saved draft", hashtags: ["saved"] },
+    ] }));
+  });
+  expect(screen.getByLabelText("Hashtags")).toHaveValue("manual");
+});
+
+it("shows saved hashtags and switches to the remaining account's caption", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("publishing-options")
+    ? Response.json({ privacy_levels: ["private"] })
+    : Response.json({ content: [
+      { clip_id: clip.id, provider: "instagram", caption: "Shared draft", hashtags: ["shared"] },
+      { clip_id: clip.id, provider: "tiktok", caption: "TikTok draft", hashtags: ["specific"] },
+    ] })));
+  render(<ClipPublishButton taskId="task-1" clip={clip} connections={[connection(), tikTokConnection()]} providers={[provider(), tikTokProvider()]} onChanged={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  expect(await screen.findByDisplayValue("Shared draft")).toBeInTheDocument();
+  expect(screen.getByLabelText("Hashtags")).toHaveValue("shared");
+  fireEvent.click(screen.getByRole("checkbox", { name: /TikTok · My TikTok/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /YouTube Shorts ·/ }));
+  expect(screen.getByLabelText("Caption")).toHaveValue("TikTok draft");
+  expect(screen.getByLabelText("Hashtags")).toHaveValue("specific");
+  expect(fetch).not.toHaveBeenCalledWith("/api/social/captions", expect.anything());
+});
 
 it("publishes to both selected accounts with independent platform defaults", async () => {
   const requests = mockPublishing();

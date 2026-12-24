@@ -230,6 +230,177 @@ def format_clip_captions_text(
     return "\n".join(lines)
 
 
+EXPORT_STRUCTURES = ("nested", "grouped", "flat")
+
+
+def format_clip_hashtags_text(
+    social_items: list[dict[str, Any]],
+    clip: dict[str, Any],
+) -> str:
+    """Format a dedicated hashtag sheet with per-platform tags and a combined copy-paste line."""
+    lines = [
+        "=" * 70,
+        f"Hashtags: {clip.get('hook_title') or clip.get('id') or 'Clip'}",
+        "=" * 70,
+        "",
+    ]
+    all_tags: list[str] = []
+    seen: set[str] = set()
+    any_found = False
+
+    for item in social_items:
+        provider = str(item.get("provider") or "generic").upper()
+        raw = item.get("hashtags")
+        tags: list[str] = []
+        if isinstance(raw, list):
+            tags = [f"#{str(t).strip().lstrip('#')}" for t in raw if str(t).strip().lstrip("#")]
+        elif isinstance(raw, str) and raw.strip():
+            tags = [
+                f"#{tok.lstrip('#')}"
+                for tok in re.split(r"[\s,]+", raw.strip())
+                if tok.lstrip("#")
+            ]
+        if tags:
+            any_found = True
+            lines.append(f"[{provider}]")
+            lines.append(" ".join(tags))
+            lines.append("")
+            for tag in tags:
+                key = tag.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    all_tags.append(tag)
+
+    if any_found:
+        lines.append("[ALL UNIQUE HASHTAGS]")
+        lines.append(" ".join(all_tags))
+        lines.append("")
+    else:
+        lines.append("No hashtags have been generated for this clip yet.")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def format_brief_and_rules_text(
+    task: dict[str, Any] | None = None,
+    campaign: dict[str, Any] | None = None,
+) -> str:
+    """Format the original brief, campaign rules, platform overrides, and task instructions."""
+    task = task or {}
+    task_title = task.get("source_title") or task.get("title") or "SupoClip Task"
+    lines = [
+        "=" * 80,
+        "Original Brief & Campaign Rules",
+        "=" * 80,
+        f"Source Video: {task_title}",
+    ]
+    source_url = (task.get("source_url") or "").strip()
+    if source_url:
+        lines.append(f"Source URL: {source_url}")
+    workflow_options = task.get("workflow_options") if isinstance(task.get("workflow_options"), dict) else {}
+    video_instructions = (workflow_options.get("instructions") or "").strip()
+    if video_instructions:
+        lines.extend(["", "Video Instructions:", video_instructions])
+
+    if not campaign:
+        lines.extend([
+            "",
+            "Campaign: None attached to this export.",
+            "=" * 80,
+        ])
+        return "\n".join(lines) + "\n"
+
+    lines.extend([
+        "",
+        f"Campaign: {campaign.get('name') or 'Untitled Campaign'}",
+    ])
+    platforms = campaign.get("platforms")
+    if isinstance(platforms, list) and platforms:
+        lines.append(f"Platforms: {', '.join(str(p) for p in platforms)}")
+
+    description = (campaign.get("description") or "").strip()
+    if description:
+        lines.extend(["", "Original Brief / Description:", description])
+
+    rules = campaign.get("rules") if isinstance(campaign.get("rules"), dict) else {}
+    if rules:
+        lines.extend(["", "Campaign Rules:"])
+        simple_fields = [
+            ("Tone", rules.get("tone")),
+            ("Caption Structure", rules.get("caption_structure")),
+            ("Title Rules", rules.get("title_rules")),
+            ("Credits Line", rules.get("credits_line")),
+            ("Mention Policy", rules.get("mention_policy")),
+            ("Topics to Avoid", rules.get("topics_to_avoid")),
+        ]
+        for label, value in simple_fields:
+            if isinstance(value, str) and value.strip():
+                lines.append(f"  - {label}: {value.strip()}")
+
+        hashtag_rules = rules.get("hashtag_rules")
+        if isinstance(hashtag_rules, dict) and hashtag_rules:
+            lines.append("  - Hashtag Rules:")
+            req = hashtag_rules.get("required")
+            if isinstance(req, list) and req:
+                lines.append(f"      Required: {' '.join('#' + str(t).lstrip('#') for t in req)}")
+            opt = hashtag_rules.get("optional")
+            if isinstance(opt, list) and opt:
+                lines.append(f"      Optional: {' '.join('#' + str(t).lstrip('#') for t in opt)}")
+            max_count = hashtag_rules.get("max_count")
+            if max_count is not None:
+                lines.append(f"      Max Count: {max_count}")
+
+        video_rules = rules.get("video_rules")
+        if isinstance(video_rules, dict) and video_rules:
+            lines.append("  - Video Rules:")
+            for k, label in (
+                ("output_format", "Format"),
+                ("clip_length", "Clip Length"),
+                ("instructions", "Instructions"),
+                ("creator_overlay", "Creator Overlay"),
+            ):
+                val = video_rules.get(k)
+                if isinstance(val, str) and val.strip():
+                    lines.append(f"      {label}: {val.strip()}")
+
+        subtitle_rules = rules.get("subtitle_rules")
+        if isinstance(subtitle_rules, dict) and subtitle_rules:
+            lines.append("  - Subtitle Rules:")
+            for k, label in (
+                ("caption_template", "Template"),
+                ("font_family", "Font"),
+                ("font_size", "Size"),
+                ("font_color", "Color"),
+            ):
+                val = subtitle_rules.get(k)
+                if val not in (None, ""):
+                    lines.append(f"      {label}: {val}")
+
+    overrides = campaign.get("platform_overrides") if isinstance(campaign.get("platform_overrides"), dict) else {}
+    if overrides:
+        lines.extend(["", "Platform Overrides:"])
+        for platform, cfg in overrides.items():
+            if not isinstance(cfg, dict) or not cfg:
+                continue
+            lines.append(f"  [{str(platform).upper()}]")
+            for k, label in (
+                ("caption_structure", "Caption Structure"),
+                ("title_rules", "Title Rules"),
+                ("credits_line", "Credits Line"),
+                ("mention_policy", "Mention Policy"),
+            ):
+                val = cfg.get(k)
+                if isinstance(val, str) and val.strip():
+                    lines.append(f"    - {label}: {val.strip()}")
+            tags = cfg.get("hashtags")
+            if isinstance(tags, list) and tags:
+                lines.append(f"    - Hashtags: {' '.join('#' + str(t).lstrip('#') for t in tags)}")
+
+    lines.extend(["", "=" * 80])
+    return "\n".join(lines) + "\n"
+
+
 def resolve_campaign_export_entries(
     clips: list[dict[str, Any]],
     social_content_by_clip: dict[str, list[dict[str, Any]]],
@@ -237,8 +408,13 @@ def resolve_campaign_export_entries(
     workflow: str | None = None,
     task: dict[str, Any] | None = None,
     campaign: dict[str, Any] | None = None,
+    structure: str | None = None,
+    folder_name: str | None = None,
 ) -> list[ArchiveEntry]:
-    """Assemble all video clips, caption texts, transcripts, and metadata into archive entries."""
+    """Assemble all video clips, caption texts, hashtags, brief/rules, and metadata into archive entries."""
+    if structure is not None and structure not in EXPORT_STRUCTURES:
+        raise ValueError(f"Unsupported export structure: {structure}")
+
     present = []
     for clip in order_for_archive(clips, workflow):
         reference = clip.get("file_path") or ""
@@ -259,9 +435,31 @@ def resolve_campaign_export_entries(
 
     entries: list[ArchiveEntry] = []
 
-    # 1. Root summary README.txt
     task_title = (task or {}).get("source_title") or (task or {}).get("title") or "SupoClip Task"
     campaign_name = (campaign or {}).get("name")
+    root_prefix = ""
+    if structure is not None:
+        safe_root = slugify(folder_name) if folder_name else slugify(task_title)
+        root_prefix = f"{safe_root or 'supoclip-export'}/"
+
+    def _root(name: str) -> str:
+        return f"{root_prefix}{name}"
+
+    def _clip_video_path(clip_folder: str, video_name: str) -> str:
+        if structure == "grouped":
+            return _root(f"videos/{video_name}")
+        if structure == "flat":
+            return _root(video_name)
+        return _root(f"{clip_folder}/{video_name}")
+
+    def _clip_doc_path(clip_folder: str, doc_name: str) -> str:
+        if structure == "grouped":
+            return _root(f"docs/{clip_folder}-{doc_name}")
+        if structure == "flat":
+            return _root(f"{clip_folder}-{doc_name}")
+        return _root(f"{clip_folder}/{doc_name}")
+
+    # 1. Root summary README.txt
     readme_lines = [
         "=" * 80,
         "SupoClip Campaign Assets Package",
@@ -270,80 +468,107 @@ def resolve_campaign_export_entries(
     ]
     if campaign_name:
         readme_lines.append(f"Campaign: {campaign_name}")
+    if structure is not None:
+        readme_lines.append(f"Folder Structure: {structure}")
     readme_lines.extend([
         f"Clips Exported: {len(kept)}",
         f"Exported Date: {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}",
         "",
         "Folder Contents:",
-        "Each clip folder contains:",
-        "  - The full rendered video file (.mp4)",
-        "  - captions.txt: Complete platform-by-platform copy, hashtags, and mentions",
-        "  - <platform>.txt: Clean text ready to copy-paste for that specific platform",
-        "  - metadata.json: Structured JSON data for automation, schedulers, or APIs",
-        "  - transcript.txt: Plaintext clip transcript (if available)",
+    ])
+    if structure is not None:
+        readme_lines.append("  - brief-and-rules.txt: Original video instructions, campaign brief, and rules")
+    readme_lines.extend([
+        "  - Each clip includes:",
+        "      * Full rendered video file (.mp4)",
+        "      * captions.txt: Complete platform-by-platform copy, hashtags, and mentions",
+    ])
+    if structure is not None:
+        readme_lines.append("      * hashtags.txt: Dedicated hashtag sheet for easy copy-paste")
+    readme_lines.extend([
+        "      * <platform>.txt: Clean text ready to copy-paste for that specific platform",
+        "      * metadata.json: Structured JSON data for automation, schedulers, or APIs",
+        "      * transcript.txt: Plaintext clip transcript (if available)",
         "=" * 80,
     ])
     readme_bytes = "\n".join(readme_lines).encode("utf-8")
-    entries.append(ArchiveEntry("README.txt", "", len(readme_bytes), content=readme_bytes))
+    entries.append(ArchiveEntry(_root("README.txt"), "", len(readme_bytes), content=readme_bytes))
+
+    # 1b. Root brief-and-rules.txt (structured exports)
+    if structure is not None:
+        brief_bytes = format_brief_and_rules_text(task=task, campaign=campaign).encode("utf-8")
+        entries.append(
+            ArchiveEntry(_root("brief-and-rules.txt"), "", len(brief_bytes), content=brief_bytes)
+        )
 
     # 2. Root summary campaign-overview.json
     overview_data = {
         "task_id": (task or {}).get("id"),
         "source_title": task_title,
+        "structure": structure or "legacy",
         "campaign": {
             "id": (campaign or {}).get("id"),
             "name": campaign_name,
             "description": (campaign or {}).get("description"),
             "platforms": (campaign or {}).get("platforms"),
+            "rules": (campaign or {}).get("rules") if structure is not None else None,
         } if campaign else None,
         "clip_count": len(kept),
         "exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "clips": [],
     }
 
-    # 3. Process each clip folder
+    # 3. Process each clip
     for (clip, reference, size), video_name in zip(present, names):
-        folder_name = video_name[:-4]  # e.g. "01-why-sleep-matters"
+        folder_name_clip = video_name[:-4]  # e.g. "01-why-sleep-matters"
         clip_id = str(clip.get("id") or "")
         social_items = social_content_by_clip.get(clip_id, [])
 
-        # Add clip video entry
-        entries.append(ArchiveEntry(f"{folder_name}/{video_name}", reference, size))
+        entries.append(ArchiveEntry(_clip_video_path(folder_name_clip, video_name), reference, size))
 
-        # Add captions.txt
-        captions_text = format_clip_captions_text(social_items, clip)
-        b_captions = captions_text.encode("utf-8")
-        entries.append(ArchiveEntry(f"{folder_name}/captions.txt", "", len(b_captions), content=b_captions))
+        b_captions = format_clip_captions_text(social_items, clip).encode("utf-8")
+        entries.append(
+            ArchiveEntry(_clip_doc_path(folder_name_clip, "captions.txt"), "", len(b_captions), content=b_captions)
+        )
 
-        # Add per-platform text files
+        if structure is not None:
+            b_hashtags = format_clip_hashtags_text(social_items, clip).encode("utf-8")
+            entries.append(
+                ArchiveEntry(_clip_doc_path(folder_name_clip, "hashtags.txt"), "", len(b_hashtags), content=b_hashtags)
+            )
+
         for item in social_items:
             provider = str(item.get("provider") or "generic").lower()
-            plat_text = format_platform_caption_text(item)
-            b_plat = plat_text.encode("utf-8")
-            entries.append(ArchiveEntry(f"{folder_name}/{provider}.txt", "", len(b_plat), content=b_plat))
+            b_plat = format_platform_caption_text(item).encode("utf-8")
+            entries.append(
+                ArchiveEntry(_clip_doc_path(folder_name_clip, f"{provider}.txt"), "", len(b_plat), content=b_plat)
+            )
 
-        # Add metadata.json
         if social_items:
-            meta_json = json.dumps(social_items, indent=2, default=str)
-            b_json = meta_json.encode("utf-8")
-            entries.append(ArchiveEntry(f"{folder_name}/metadata.json", "", len(b_json), content=b_json))
+            b_json = json.dumps(social_items, indent=2, default=str).encode("utf-8")
+            entries.append(
+                ArchiveEntry(_clip_doc_path(folder_name_clip, "metadata.json"), "", len(b_json), content=b_json)
+            )
 
-        # Add transcript.txt if present
         transcript = (clip.get("text") or "").strip()
         if transcript:
             b_trans = transcript.encode("utf-8")
-            entries.append(ArchiveEntry(f"{folder_name}/transcript.txt", "", len(b_trans), content=b_trans))
+            entries.append(
+                ArchiveEntry(_clip_doc_path(folder_name_clip, "transcript.txt"), "", len(b_trans), content=b_trans)
+            )
 
         overview_data["clips"].append({
             "id": clip_id,
-            "folder": folder_name,
+            "folder": folder_name_clip,
             "video_file": video_name,
             "hook_title": clip.get("hook_title"),
             "platforms": [it.get("provider") for it in social_items if it.get("provider")],
         })
 
     b_overview = json.dumps(overview_data, indent=2, default=str).encode("utf-8")
-    entries.append(ArchiveEntry("campaign-overview.json", "", len(b_overview), content=b_overview))
+    entries.append(
+        ArchiveEntry(_root("campaign-overview.json"), "", len(b_overview), content=b_overview)
+    )
 
     return entries
 

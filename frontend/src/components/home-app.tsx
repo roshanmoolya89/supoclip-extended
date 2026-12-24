@@ -376,8 +376,8 @@ export default function HomeApp() {
       if (value !== undefined) setter((current) => (Object.is(current, untouched) ? value : current));
     };
     unlessChanged(setWorkflow, initialWorkflow.current, saved.workflow);
-    unlessChanged(setCaptionTemplate, "default", saved.captionTemplate);
-    unlessChanged<NonNullable<CreateSettings["campaignStyle"]>>(setCampaignStyle, "none", saved.campaignStyle);
+    unlessChanged(setCaptionTemplate, "default", !saved.campaignId && saved.captionTemplate === "misfitz_campaign" ? undefined : saved.captionTemplate);
+    unlessChanged<NonNullable<CreateSettings["campaignStyle"]>>(setCampaignStyle, "none", saved.campaignId ? saved.campaignStyle : undefined);
     unlessChanged<string | null>(setCampaignId, null, saved.campaignId);
     unlessChanged(setAddSubtitles, true, saved.addSubtitles);
     unlessChanged<OutputFormat>(setOutputFormat, "vertical", saved.outputFormat);
@@ -810,9 +810,14 @@ export default function HomeApp() {
   const partLabel = partCount === "auto" ? t("parts.auto") : String(partCount);
   const selectedCampaign = campaigns.find((c) => c.id === campaignId) ?? null;
 
+  const showInstructions = instructionsOffered && (instructionsOpen || Boolean(selectedCampaign));
   const applyCampaign = (nextCampaign: Campaign | null) => {
     setCampaignId(nextCampaign ? nextCampaign.id : null);
-    if (!nextCampaign) return;
+    if (!nextCampaign) {
+      setCampaignStyle("none");
+      setCaptionTemplate((current) => (current === "misfitz_campaign" ? "default" : current));
+      return;
+    }
     const vRules = nextCampaign.rules?.video_rules;
     const sRules = nextCampaign.rules?.subtitle_rules;
 
@@ -1345,27 +1350,16 @@ export default function HomeApp() {
               )}
             </div>
 
-            {selectedCampaign?.rules?.video_rules?.instructions && (
-              <div className="flex items-center gap-2 pb-2 pl-3 pr-3 text-xs text-muted-foreground sm:pl-[4.5rem] sm:pr-4">
-                <Megaphone className="size-3.5 text-brand shrink-0" />
-                <span className="truncate">
-                  <strong>{selectedCampaign.name}</strong> {t("campaignRules.label")} active
-                </span>
-                {!instructionsOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setInstructionsOpen(true)}
-                    className="ml-auto font-medium text-foreground underline-offset-2 hover:underline"
-                  >
-                    + {t("instructions.chip")}
-                  </button>
-                )}
+            {selectedCampaign && (
+              <div className="flex items-center gap-2 px-3 pb-2 text-xs text-muted-foreground sm:pl-[4.5rem] sm:pr-4">
+                <Megaphone className="size-3.5 shrink-0 text-brand" />
+                <span className="truncate">{t("campaignRules.active", { name: selectedCampaign.name })}</span>
               </div>
             )}
 
             {activeWorkflow === "topic" && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
-                <SourceBranch continues={instructionsOffered && instructionsOpen} />
+                <SourceBranch continues={showInstructions} />
                 <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Target className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                   <label htmlFor="workflow-topic" className="sr-only">{t("topic.label")}</label>
@@ -1393,23 +1387,36 @@ export default function HomeApp() {
               </div>
             )}
 
-            {instructionsOffered && instructionsOpen && (
+            {showInstructions && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
                 <SourceBranch />
                 <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><MessageSquareText className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
+                  {selectedCampaign && (
+                    <label htmlFor="workflow-instructions" className="block pt-1 text-sm font-medium">
+                      {t("instructions.additional")}
+                    </label>
+                  )}
                   <Textarea
                     id="workflow-instructions"
                     ref={instructionsRef}
-                    rows={1}
-                    aria-label={t("instructions.chip")}
+                    rows={selectedCampaign ? 2 : 1}
+                    aria-label={selectedCampaign ? undefined : t("instructions.chip")}
                     maxLength={INSTRUCTIONS_MAX_CHARS}
                     placeholder={t(`instructions.placeholder.${activeWorkflow}`)}
                     value={instructions}
-                    onChange={(e) => setInstructions(e.target.value)}
+                    onChange={(e) => {
+                      setInstructions(e.target.value);
+                      if (selectedCampaign) setInstructionsOpen(Boolean(e.target.value));
+                    }}
                     onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void handleSubmit(); } }}
                     disabled={controlsDisabled}
-                    className="min-h-11 resize-none rounded-none border-0 bg-transparent px-0 py-2.5 text-base shadow-none focus-visible:ring-0 md:text-base dark:bg-transparent"
+                    className={cn(
+                      "resize-none text-base shadow-none md:text-base",
+                      selectedCampaign
+                        ? "mt-1.5 min-h-20 rounded-lg px-3 py-2"
+                        : "min-h-11 rounded-none border-0 bg-transparent px-0 py-2.5 focus-visible:ring-0 dark:bg-transparent",
+                    )}
                   />
                   {instructionsUsed >= INSTRUCTIONS_COUNTER_FROM && (
                     <p className={cn("pb-1 text-right text-xs tabular-nums", instructionsTooLong ? "text-destructive" : "text-muted-foreground")}>
@@ -1426,6 +1433,7 @@ export default function HomeApp() {
                     if (rescue?.kind === "moved") { setRescue(null); setSuggestion(null); }
                   }}
                   disabled={controlsDisabled}
+                  hidden={Boolean(selectedCampaign) && !instructions}
                   aria-label={t("instructions.remove")}
                   className="mt-2.5 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
@@ -1470,7 +1478,7 @@ export default function HomeApp() {
                 </Chip>
               )}
 
-              {instructionsOffered && (
+              {instructionsOffered && !selectedCampaign && (
                 // Icon-only like B-roll, so the desktop composer stays on one row.
                 <Chip
                   data-tour="instructions"
